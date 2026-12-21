@@ -28,7 +28,7 @@
   ],
   "default_shader": "makeup-ultra-fast-shaders",
   "launcher": {
-    "version": "1.0.8",
+    "version": "1.0.9",
     "files": [
       { "name": "MineHub.ps1",      "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.ps1" },
       { "name": "MineHub.Core.ps1", "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.Core.ps1" },
