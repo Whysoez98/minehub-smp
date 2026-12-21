@@ -455,11 +455,30 @@ function Pick-Launcher {
 
 # ---------- settings dialog ----------
 function New-Check($text, $x, $y, [bool]$value) {
-    $ctl = New-Object Windows.Forms.CheckBox
-    $ctl.Text = $text; $ctl.Location = New-Object Drawing.Point($x, $y); $ctl.AutoSize = $true; $ctl.Checked = $value
-    $ctl.ForeColor = $C.Text; $ctl.Font = $F.Body; $ctl.FlatStyle = 'Flat'; $ctl.BackColor = [Drawing.Color]::Transparent
-    $ctl.FlatAppearance.BorderColor = $C.Border; $ctl.FlatAppearance.CheckedBackColor = $script:Accent
-    return $ctl
+    # modern toggle switch (a plain flat CheckBox draws a white check on a white box)
+    $sw = New-Object Windows.Forms.Panel
+    $sw.Location = New-Object Drawing.Point($x, $y); $sw.Size = New-Object Drawing.Size(500, 26)
+    $sw.BackColor = $C.Card; $sw.Cursor = 'Hand'
+    Set-DoubleBuffer $sw
+    $sw.Tag = @{ On = $value; Text = $text; Hover = $false }
+    $sw.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
+    $sw.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Invalidate() })
+    $sw.Add_Click({ $this.Tag.On = -not $this.Tag.On; $this.Invalidate() })
+    $sw.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+        $g.Clear($C.Card)
+        $track = New-RoundPath 0.5 3.5 40 19 9.5
+        if ($s.Tag.On) { $fill = $script:Accent } else { $fill = $C.Card2 }
+        $g.FillPath((New-Object Drawing.SolidBrush($fill)), $track)
+        $bc = $C.Border; if ($s.Tag.On) { $bc = $script:Accent } elseif ($s.Tag.Hover) { $bc = $C.Dim }
+        $g.DrawPath((New-Object Drawing.Pen($bc, 1)), $track)
+        if ($s.Tag.On) { $kx = 23; $kc = [Drawing.Color]::FromArgb(12, 14, 18) } else { $kx = 4; $kc = $C.Dim }
+        $g.FillEllipse((New-Object Drawing.SolidBrush($kc)), $kx, 6.5, 14, 14)
+        $r = New-Object Drawing.Rectangle(52, 0, ($s.Width - 52), $s.Height)
+        [Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $F.Body, $r, $C.Text, [Windows.Forms.TextFormatFlags]'Left,VerticalCenter,SingleLine')
+    })
+    return $sw
 }
 function New-Combo($x, $y, $w, $items, [int]$index) {
     $ctl = New-Object Windows.Forms.ComboBox
@@ -534,9 +553,9 @@ function Show-SettingsDialog {
 
     if ($dlgForm.Tag -eq 'save') {
         $Settings.ramGb = $ramOpts[[Math]::Max(0, $cbRam.SelectedIndex)]
-        $Settings.defaultShader = $chShader.Checked
-        $Settings.autoCheck = $chAuto.Checked
-        $Settings.closeOnPlay = $chClose.Checked
+        $Settings.defaultShader = [bool]$chShader.Tag.On
+        $Settings.autoCheck = [bool]$chAuto.Tag.On
+        $Settings.closeOnPlay = [bool]$chClose.Tag.On
         $Settings.accent = $accKeys[[Math]::Max(0, $cbAcc.SelectedIndex)]
         $Settings.launcherPath = $tbLauncher.Text.Trim()
         if ($tbMc.Text.Trim()) { $Settings.mcDir = $tbMc.Text.Trim() }

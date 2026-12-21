@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.8'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.8 (private friends server)'
+$script:LauncherVersion = '1.0.9'
+$script:UserAgent = 'MineHubSMP-Launcher/1.0.9 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
