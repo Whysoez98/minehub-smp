@@ -585,6 +585,7 @@ $Manifest = $null
 $HintShown = $false
 $form.Add_Shown({
     $form.Activate()
+    Update-ShortcutIcons $ScriptDir
     if ($Settings.autoCheck) { Refresh-Info $true }
     else {
         Set-Pill $C.LedOff 'Автоперевірку вимкнено'

@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.6'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.6 (private friends server)'
+$script:LauncherVersion = '1.0.7'
+$script:UserAgent = 'MineHubSMP-Launcher/1.0.7 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
@@ -579,4 +579,36 @@ function Find-GameLauncher($settings) {
         }
     } catch {}
     return $null
+}
+
+# ---------- Shortcut icon ----------
+# Windows caches shortcut icons by file path, so a changed minehub.ico keeps showing the old picture.
+# We copy the icon to a versioned name and point the shortcuts at it, then ask Explorer to refresh.
+function Update-ShortcutIcons([string]$scriptDir) {
+    try {
+        $src = Join-Path $scriptDir 'minehub.ico'
+        if (-not (Test-Path $src)) { return }
+        $hash = (Get-FileHash $src -Algorithm MD5).Hash.Substring(0, 8).ToLowerInvariant()
+        $iconName = "minehub-$hash.ico"
+        $iconPath = Join-Path $scriptDir $iconName
+        if (-not (Test-Path $iconPath)) { Copy-Item $src $iconPath -Force }
+        Get-ChildItem -Path $scriptDir -Filter 'minehub-*.ico' -File | Where-Object { $_.Name -ne $iconName } | Remove-Item -Force -ErrorAction SilentlyContinue
+        $links = @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MineHub SMP.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'MineHub SMP\MineHub SMP.lnk')
+        )
+        $shell = New-Object -ComObject WScript.Shell
+        $changed = $false
+        foreach ($l in $links) {
+            if (-not (Test-Path $l)) { continue }
+            $sc = $shell.CreateShortcut($l)
+            if ($sc.Arguments -notlike '*MineHub.ps1*') { continue }
+            if ($sc.IconLocation -ne "$iconPath,0") { $sc.IconLocation = "$iconPath,0"; $sc.Save(); $changed = $true }
+        }
+        if ($changed) {
+            $ie = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
+            if (Test-Path $ie) { Start-Process $ie -ArgumentList '-show' -WindowStyle Hidden }
+            Write-MhLog 'Іконку ярлика оновлено'
+        }
+    } catch { }
 }
