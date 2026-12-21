@@ -15,9 +15,13 @@ try {
     Add-Type -Namespace MineHub -Name Win -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 '@
     $h = [MineHub.Win]::GetConsoleWindow()
     if ($h -ne [IntPtr]::Zero) { [void][MineHub.Win]::ShowWindow($h, 0) }
+    # Own taskbar identity: otherwise Windows groups the window under powershell.exe and shows its icon.
+    [void][MineHub.Win]::SetCurrentProcessExplicitAppUserModelID('Whysoez98.MineHubSMP.Launcher')
 } catch {}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -29,6 +33,7 @@ trap {
     exit 1
 }
 . (Join-Path $ScriptDir 'MineHub.Core.ps1')
+$script:UiVersion = '1.2.4'
 
 # ---------- theme ----------
 $C = @{
@@ -45,13 +50,45 @@ $C = @{
     LedOff  = [Drawing.Color]::FromArgb(70, 76, 90)
 }
 $Accents = [ordered]@{
-    green  = @{ Name = 'Зелений';     Color = [Drawing.Color]::FromArgb(61, 220, 132) }
-    blue   = @{ Name = 'Синій';       Color = [Drawing.Color]::FromArgb(84, 140, 255) }
-    purple = @{ Name = 'Фіолетовий';  Color = [Drawing.Color]::FromArgb(162, 112, 255) }
+    green  = @{ Name = 'Зелений';      Color = [Drawing.Color]::FromArgb(61, 220, 132) }
+    grass  = @{ Name = 'Трав''яний';    Color = [Drawing.Color]::FromArgb(110, 190, 70) }
+    blue   = @{ Name = 'Синій';        Color = [Drawing.Color]::FromArgb(84, 140, 255) }
+    cyan   = @{ Name = 'Бірюзовий';    Color = [Drawing.Color]::FromArgb(45, 205, 220) }
+    purple = @{ Name = 'Фіолетовий';   Color = [Drawing.Color]::FromArgb(162, 112, 255) }
+    pink   = @{ Name = 'Рожевий';      Color = [Drawing.Color]::FromArgb(255, 110, 180) }
+    red    = @{ Name = 'Червоний';     Color = [Drawing.Color]::FromArgb(255, 90, 95) }
     orange = @{ Name = 'Помаранчевий'; Color = [Drawing.Color]::FromArgb(255, 146, 64) }
+    gold   = @{ Name = 'Золотий';      Color = [Drawing.Color]::FromArgb(240, 196, 60) }
+    white  = @{ Name = 'Білий';        Color = [Drawing.Color]::FromArgb(225, 228, 236) }
+}
+function RGB3([int]$r, [int]$g, [int]$b) { [Drawing.Color]::FromArgb($r, $g, $b) }
+# Each theme paints the window, the cards and (on Windows 11) the title bar.
+$Themes = [ordered]@{
+    graphite = @{ Name = 'Графіт';            Bg = (RGB3 15 17 21); Card = (RGB3 23 26 33); Card2 = (RGB3 30 34 43); Border = (RGB3 40 45 56); Socket = (RGB3 10 11 14) }
+    earth    = @{ Name = 'Земля (коричнева)'; Bg = (RGB3 26 20 16); Card = (RGB3 37 29 23); Card2 = (RGB3 49 38 30); Border = (RGB3 68 53 42); Socket = (RGB3 16 12 9) }
+    forest   = @{ Name = 'Ліс (зелена)';      Bg = (RGB3 14 21 16); Card = (RGB3 21 31 24); Card2 = (RGB3 29 42 32); Border = (RGB3 42 60 46); Socket = (RGB3 8 13 10) }
+    midnight = @{ Name = 'Опівніч (синя)';    Bg = (RGB3 12 16 28); Card = (RGB3 19 25 42); Card2 = (RGB3 27 35 56); Border = (RGB3 40 50 76); Socket = (RGB3 7 9 16) }
+    stone    = @{ Name = 'Камінь (сіра)';     Bg = (RGB3 32 33 35); Card = (RGB3 42 43 46); Card2 = (RGB3 53 54 58); Border = (RGB3 68 70 74); Socket = (RGB3 20 20 22) }
+    black    = @{ Name = 'Чорна';             Bg = (RGB3 6 6 7);    Card = (RGB3 16 16 18); Card2 = (RGB3 25 25 28); Border = (RGB3 38 38 42); Socket = (RGB3 0 0 0) }
 }
 
 $Settings = Get-MhSettings
+$th = $Themes[[string]$Settings.theme]; if (-not $th) { $th = $Themes['graphite'] }
+foreach ($k in @('Bg', 'Card', 'Card2', 'Border', 'Socket')) { $C[$k] = $th[$k] }
+
+function Get-ColorRef($col) { return ([int]$col.R) -bor (([int]$col.G) -shl 8) -bor (([int]$col.B) -shl 16) }
+# Dark title bar (Windows 10/11); on Windows 11 also paints it in the theme colour.
+function Set-TitleBar($wnd) {
+    try {
+        $h = $wnd.Handle
+        $one = 1
+        [void][MineHub.Win]::DwmSetWindowAttribute($h, 20, [ref]$one, 4)   # immersive dark mode
+        [void][MineHub.Win]::DwmSetWindowAttribute($h, 19, [ref]$one, 4)   # same, older Windows 10 builds
+        $cap = Get-ColorRef $C.Bg;     [void][MineHub.Win]::DwmSetWindowAttribute($h, 35, [ref]$cap, 4)
+        $txt = Get-ColorRef $C.Text;   [void][MineHub.Win]::DwmSetWindowAttribute($h, 36, [ref]$txt, 4)
+        $brd = Get-ColorRef $C.Border; [void][MineHub.Win]::DwmSetWindowAttribute($h, 34, [ref]$brd, 4)
+    } catch {}
+}
 function Get-Accent { $a = $Accents[[string]$Settings.accent]; if (-not $a) { $a = $Accents['green'] }; return $a.Color }
 $script:Accent = Get-Accent
 
@@ -91,19 +128,59 @@ function New-Label($text, $x, $y, $w, $h, $font, $color) {
     return $l
 }
 
+function New-Gradient([float]$x, [float]$y, [float]$w, [float]$h, $top, $bottom) {
+    if ($h -lt 1) { $h = 1 }
+    if ($w -lt 1) { $w = 1 }
+    return New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.RectangleF($x, $y, $w, $h)), $top, $bottom, [float]90)
+}
+# soft drop shadow drawn inside the control's own bottom margin
+function Draw-Shadow($g, [float]$x, [float]$y, [float]$w, [float]$h, [float]$r, [int]$depth = 4) {
+    for ($i = $depth; $i -ge 1; $i--) {
+        $a = [int](70 / ($i + 1))
+        $sp = New-RoundPath ($x + 1) ($y + $i) ($w - 2) $h $r
+        $g.FillPath((New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb($a, 0, 0, 0))), $sp)
+    }
+}
+# fine grain texture for window backgrounds
+function New-NoiseTile($base, [int]$size = 72, [int]$amp = 4) {
+    $bmp = New-Object Drawing.Bitmap($size, $size)
+    $rnd = New-Object Random(42)
+    for ($yy = 0; $yy -lt $size; $yy++) {
+        for ($xx = 0; $xx -lt $size; $xx++) {
+            $d = $rnd.Next(-$amp, $amp + 1)
+            if ($rnd.Next(0, 60) -eq 0) { $d += 6 }
+            $bmp.SetPixel($xx, $yy, [Drawing.Color]::FromArgb(
+                [Math]::Max(0, [Math]::Min(255, $base.R + $d)),
+                [Math]::Max(0, [Math]::Min(255, $base.G + $d)),
+                [Math]::Max(0, [Math]::Min(255, $base.B + $d))))
+        }
+    }
+    return $bmp
+}
+$script:BgTile = New-NoiseTile $C.Bg
+
 # Rounded card. Paint hook draws the rounded body; optional extra painter scriptblock gets (graphics, card).
 function New-Card($x, $y, $w, $h, [scriptblock]$extra = $null) {
     $p = New-Object Windows.Forms.Panel
     $p.Location = New-Object Drawing.Point($x, $y); $p.Size = New-Object Drawing.Size($w, $h)
-    $p.BackColor = $C.Bg
+    $p.BackColor = [Drawing.Color]::Transparent
     Set-DoubleBuffer $p
     $p.Tag = @{ Extra = $extra; Led = $C.LedOff }
     $p.Add_Paint({
         param($s, $e)
         $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
-        $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 14
+        $fw = $s.Width - 1.5; $fh = $s.Height - 6
+        Draw-Shadow $g 0.5 0.5 $fw $fh 14 5
+        $path = New-RoundPath 0.5 0.5 $fw $fh 14
         $g.FillPath((New-Object Drawing.SolidBrush($C.Card)), $path)
+        # light from above: gradient band at the top of the card
+        $g.SetClip($path)
+        $g.FillRectangle((New-Gradient 0 0 $s.Width 44 (Lighten $C.Card 9) $C.Card), 0, 0, $s.Width, 44)
+        $g.ResetClip()
         $g.DrawPath((New-Object Drawing.Pen($C.Border, 1)), $path)
+        # thin highlight on the top edge
+        $hl = New-Object Drawing.Pen([Drawing.Color]::FromArgb(28, 255, 255, 255), 1)
+        $g.DrawLine($hl, 14, 1.5, ($s.Width - 15), 1.5)
         if ($s.Tag.Extra) { & $s.Tag.Extra $g $s }
     })
     return $p
@@ -114,6 +191,9 @@ function New-RoundButton($text, $x, $y, $w, $h, [string]$style, $font) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object Drawing.Point($x, $y); $b.Size = New-Object Drawing.Size($w, $h)
     $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.Cursor = 'Hand'
+    $b.BackColor = [Drawing.Color]::Transparent
+    $b.FlatAppearance.MouseOverBackColor = [Drawing.Color]::Transparent
+    $b.FlatAppearance.MouseDownBackColor = [Drawing.Color]::Transparent
     $b.Font = $font; $b.TabStop = $false
     $b.Tag = @{ Style = $style; Hover = $false; Down = $false }
     Set-DoubleBuffer $b
@@ -124,25 +204,29 @@ function New-RoundButton($text, $x, $y, $w, $h, [string]$style, $font) {
     $b.Add_Paint({
         param($s, $e)
         $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
-        $under = $s.Parent.BackColor
-        if ($s.Parent.Tag -is [hashtable] -and $s.Parent.Tag.ContainsKey('Extra')) { $under = $C.Card }
-        $g.Clear($under)
-        $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 10
+        $fw = $s.Width - 1.5; $fh = $s.Height - 4
+        $dy = 0; if ($s.Tag.Down) { $dy = 2 }
+        if (-not $s.Tag.Down) { Draw-Shadow $g 0.5 0.5 $fw $fh 10 3 }
+        $path = New-RoundPath 0.5 (0.5 + $dy) $fw $fh 10
         $acc = $script:Accent
         if ($s.Tag.Style -eq 'fill') {
             $face = $acc
-            if (-not $s.Enabled) { $face = $C.Border } elseif ($s.Tag.Down) { $face = Lighten $acc -30 } elseif ($s.Tag.Hover) { $face = Lighten $acc 25 }
-            $g.FillPath((New-Object Drawing.SolidBrush($face)), $path)
+            if (-not $s.Enabled) { $face = $C.Border } elseif ($s.Tag.Down) { $face = Lighten $acc -25 } elseif ($s.Tag.Hover) { $face = Lighten $acc 18 }
+            # bottom "edge" gives the button thickness
+            $edge = New-RoundPath 0.5 (2.5 + $dy) $fw $fh 10
+            $g.FillPath((New-Object Drawing.SolidBrush((Lighten $face -55))), $edge)
+            $g.FillPath((New-Gradient 0 (0.5 + $dy) $s.Width $fh (Lighten $face 26) $face), $path)
             $fore = [Drawing.Color]::FromArgb(12, 14, 18)
         } else {
             $fill = $C.Card; if ($s.Tag.Hover) { $fill = $C.Card2 }
-            $g.FillPath((New-Object Drawing.SolidBrush($fill)), $path)
+            $g.FillPath((New-Gradient 0 (0.5 + $dy) $s.Width $fh (Lighten $fill 10) $fill), $path)
             $bc = $C.Border; if ($s.Tag.Hover -or $s.Tag.Style -eq 'accent-outline') { $bc = $acc }
             $g.DrawPath((New-Object Drawing.Pen($bc, 1.5)), $path)
             $fore = $C.Text; if ($s.Tag.Style -eq 'accent-outline') { $fore = $acc }
             if (-not $s.Enabled) { $fore = $C.Dim }
         }
-        [Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $s.Font, $s.ClientRectangle, $fore, [Windows.Forms.TextFormatFlags]'HorizontalCenter,VerticalCenter,SingleLine')
+        $tr = New-Object Drawing.Rectangle(0, $dy, $s.Width, ($s.Height - 3))
+        [Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $s.Font, $tr, $fore, [Windows.Forms.TextFormatFlags]'HorizontalCenter,VerticalCenter,SingleLine')
     })
     return $b
 }
@@ -150,11 +234,14 @@ function New-RoundButton($text, $x, $y, $w, $h, [string]$style, $font) {
 # USB-C socket drawn at (x,y), w x h
 function Draw-UsbC($g, [float]$x, [float]$y, [float]$w, [float]$h, $rim) {
     $outer = New-RoundPath $x $y $w $h ($h / 2)
-    $g.FillPath((New-Object Drawing.SolidBrush($C.Socket)), $outer)
+    # recessed socket: dark at the top, slightly lighter at the bottom
+    $g.FillPath((New-Gradient $x $y $w $h (Lighten $C.Socket -8) (Lighten $C.Socket 14)), $outer)
     $g.DrawPath((New-Object Drawing.Pen($rim, 1.5)), $outer)
+    $lip = New-RoundPath ($x + 1) ($y + 1.5) ($w - 2) ($h - 2) (($h - 2) / 2)
+    $g.DrawPath((New-Object Drawing.Pen([Drawing.Color]::FromArgb(90, 0, 0, 0), 1.5)), $lip)
     $tw = $w * 0.56; $th = [Math]::Max(3, $h * 0.2)
     $tongue = New-RoundPath ($x + ($w - $tw) / 2) ($y + ($h - $th) / 2) $tw $th ($th / 2)
-    $g.FillPath((New-Object Drawing.SolidBrush($C.Dim)), $tongue)
+    $g.FillPath((New-Gradient 0 ($y + ($h - $th) / 2) 10 $th (Lighten $C.Dim 30) $C.Dim), $tongue)
 }
 
 function Draw-Led($g, [float]$x, [float]$y, [float]$d, $color) {
@@ -172,13 +259,23 @@ $form.ClientSize = New-Object Drawing.Size(900, 630)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false
 $form.BackColor = $C.Bg; $form.ForeColor = $C.Text
+$form.BackgroundImage = $script:BgTile; $form.BackgroundImageLayout = 'Tile'
 Set-DoubleBuffer $form
+$form.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $acc = $script:Accent
+    $top = [Drawing.Color]::FromArgb(34, $acc.R, $acc.G, $acc.B)
+    $bot = [Drawing.Color]::FromArgb(0, $acc.R, $acc.G, $acc.B)
+    $g.FillRectangle((New-Gradient 0 0 $s.ClientSize.Width 110 $top $bot), 0, 0, $s.ClientSize.Width, 110)
+})
+$form.Add_HandleCreated({ Set-TitleBar $this })
 $iconPath = Join-Path $ScriptDir 'minehub.ico'
 if (Test-Path $iconPath) { try { $form.Icon = New-Object Drawing.Icon((New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($iconPath)))) } catch {} }
 
 # header
 $logo = New-Object Windows.Forms.PictureBox
-$logo.Location = New-Object Drawing.Point(24, 18); $logo.Size = New-Object Drawing.Size(60, 60); $logo.SizeMode = 'Zoom'; $logo.BackColor = $C.Bg
+$logo.Location = New-Object Drawing.Point(24, 18); $logo.Size = New-Object Drawing.Size(60, 60); $logo.SizeMode = 'Zoom'; $logo.BackColor = [Drawing.Color]::Transparent
 $logoPath = Join-Path $ScriptDir 'logo.png'
 if (Test-Path $logoPath) { try { $logo.Image = [Drawing.Image]::FromStream((New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($logoPath)))) } catch {} }
 $form.Controls.Add($logo)
@@ -188,17 +285,19 @@ $form.Controls.Add($sub)
 
 # status pill on the right of the header
 $pill = New-Object Windows.Forms.Panel
-$pill.Location = New-Object Drawing.Point(676, 30); $pill.Size = New-Object Drawing.Size(200, 34); $pill.BackColor = $C.Bg
+$pill.Location = New-Object Drawing.Point(676, 30); $pill.Size = New-Object Drawing.Size(200, 38); $pill.BackColor = [Drawing.Color]::Transparent
 Set-DoubleBuffer $pill
 $pill.Tag = @{ Text = 'перевірка…'; Led = $C.LedOff }
 $pill.Add_Paint({
     param($s, $e)
     $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
-    $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 16
-    $g.FillPath((New-Object Drawing.SolidBrush($C.Card)), $path)
+    $ph = $s.Height - 4.5
+    Draw-Shadow $g 0.5 0.5 ($s.Width - 1.5) $ph 16 3
+    $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) $ph 16
+    $g.FillPath((New-Gradient 0 0 $s.Width $ph (Lighten $C.Card 10) $C.Card), $path)
     $g.DrawPath((New-Object Drawing.Pen($C.Border, 1)), $path)
     Draw-Led $g 14 12 10 $s.Tag.Led
-    $r = New-Object Drawing.Rectangle(32, 0, ($s.Width - 40), $s.Height)
+    $r = New-Object Drawing.Rectangle(32, 0, ($s.Width - 40), [int]$ph)
     [Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $F.Small, $r, $C.Text, [Windows.Forms.TextFormatFlags]'Left,VerticalCenter,SingleLine,EndEllipsis')
 })
 $form.Controls.Add($pill)
@@ -288,7 +387,7 @@ $logCard.Controls.Add($log)
 
 # ---------- progress ----------
 $prog = New-Object Windows.Forms.Panel
-$prog.Location = New-Object Drawing.Point(24, 540); $prog.Size = New-Object Drawing.Size(852, 6); $prog.BackColor = $C.Bg
+$prog.Location = New-Object Drawing.Point(24, 540); $prog.Size = New-Object Drawing.Size(852, 6); $prog.BackColor = [Drawing.Color]::Transparent
 Set-DoubleBuffer $prog
 $prog.Tag = @{ Pct = 0 }
 $prog.Add_Paint({
@@ -376,7 +475,7 @@ function Refresh-Info([bool]$allowSelfUpdate) {
         $script:Manifest = Get-MhManifest $Settings $ScriptDir
         if ($allowSelfUpdate) {
             $l = $null; if ($Manifest.PSObject.Properties['launcher']) { $l = $Manifest.launcher }
-            if ($l -and $l.version -and (Compare-SemVer ([string]$l.version) $script:LauncherVersion) -gt 0) {
+            if ($l -and $l.version -and (Compare-SemVer ([string]$l.version) (Get-LocalLauncherVersion)) -gt 0) {
                 Write-MhLog "Нова версія лаунчера: $($l.version) — оновлюю"
                 Set-Pill $C.LedWarn 'Оновлюю лаунчер…'
                 if (Update-LauncherFiles $Manifest $ScriptDir) {
@@ -497,10 +596,12 @@ function New-TextField($x, $y, $w, $value) {
 
 function Show-SettingsDialog {
     $dlgForm = New-Object Windows.Forms.Form
-    $dlgForm.Text = 'Налаштування · MineHub SMP'; $dlgForm.ClientSize = New-Object Drawing.Size(600, 560); $dlgForm.StartPosition = 'CenterParent'
+    $dlgForm.Text = 'Налаштування · MineHub SMP'; $dlgForm.ClientSize = New-Object Drawing.Size(600, 596); $dlgForm.StartPosition = 'CenterParent'
     $dlgForm.FormBorderStyle = 'FixedDialog'; $dlgForm.MaximizeBox = $false; $dlgForm.MinimizeBox = $false; $dlgForm.BackColor = $C.Bg; $dlgForm.ForeColor = $C.Text
     if ($form.Icon) { $dlgForm.Icon = $form.Icon }
+    $dlgForm.BackgroundImage = $script:BgTile; $dlgForm.BackgroundImageLayout = 'Tile'
     Set-DoubleBuffer $dlgForm
+    $dlgForm.Add_HandleCreated({ Set-TitleBar $this })
 
     # --- Гра ---
     $cGame = New-Card 20 16 560 136
@@ -515,18 +616,22 @@ function Show-SettingsDialog {
     $cGame.Controls.Add($chShader)
 
     # --- Лаунчер ---
-    $cApp = New-Card 20 164 560 156
+    $cApp = New-Card 20 164 560 192
     $cApp.Controls.Add((New-Label 'Лаунчер' 18 12 200 22 $F.Value $C.Text))
     $chAuto = New-Check 'Перевіряти оновлення при запуску' 18 44 ([bool]$Settings.autoCheck)
     $chClose = New-Check 'Закривати лаунчер після запуску гри' 18 74 ([bool]$Settings.closeOnPlay)
     $cApp.Controls.AddRange(@($chAuto, $chClose))
-    $cApp.Controls.Add((New-Label 'Колір акценту' 18 112 200 20 $F.Body $C.Text))
+    $cApp.Controls.Add((New-Label 'Тема' 18 112 200 20 $F.Body $C.Text))
+    $themeKeys = @($Themes.Keys)
+    $cbTheme = New-Combo 300 108 240 @($themeKeys | ForEach-Object { $Themes[$_].Name }) ([Array]::IndexOf($themeKeys, [string]$Settings.theme))
+    $cApp.Controls.Add($cbTheme)
+    $cApp.Controls.Add((New-Label 'Колір акценту' 18 148 200 20 $F.Body $C.Text))
     $accKeys = @($Accents.Keys)
-    $cbAcc = New-Combo 300 108 240 @($accKeys | ForEach-Object { $Accents[$_].Name }) ([Array]::IndexOf($accKeys, [string]$Settings.accent))
+    $cbAcc = New-Combo 300 144 240 @($accKeys | ForEach-Object { $Accents[$_].Name }) ([Array]::IndexOf($accKeys, [string]$Settings.accent))
     $cApp.Controls.Add($cbAcc)
 
     # --- Шляхи ---
-    $cPath = New-Card 20 332 560 166
+    $cPath = New-Card 20 368 560 166
     $cPath.Controls.Add((New-Label 'Шляхи' 18 12 200 22 $F.Value $C.Text))
     $cPath.Controls.Add((New-Label 'Лаунчер Minecraft (порожньо = знайти автоматично)' 18 40 520 18 $F.Small $C.Dim))
     $tbLauncher = New-TextField 18 60 418 $Settings.launcherPath
@@ -539,10 +644,10 @@ function Show-SettingsDialog {
     $bM.Add_Click({ $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $tbMc.Text = $d.SelectedPath } })
 
     # --- buttons ---
-    $bVerify = New-RoundButton 'Перевірити файли' 20 510 160 38 'outline' $F.Small
-    $bAppDir = New-RoundButton 'Папка лаунчера' 188 510 140 38 'outline' $F.Small
-    $bCancel = New-RoundButton 'Скасувати' 368 510 100 38 'outline' $F.Small
-    $bSave   = New-RoundButton 'Зберегти' 476 510 104 38 'fill' $F.Button
+    $bVerify = New-RoundButton 'Перевірити файли' 20 546 160 38 'outline' $F.Small
+    $bAppDir = New-RoundButton 'Папка лаунчера' 188 546 140 38 'outline' $F.Small
+    $bCancel = New-RoundButton 'Скасувати' 368 546 100 38 'outline' $F.Small
+    $bSave   = New-RoundButton 'Зберегти' 476 546 104 38 'fill' $F.Button
     $dlgForm.Controls.AddRange(@($cGame, $cApp, $cPath, $bVerify, $bAppDir, $bCancel, $bSave))
     $dlgForm.Tag = 'cancel'
     $bVerify.Add_Click({ $dlgForm.Tag = 'verify'; $dlgForm.Close() })
@@ -557,9 +662,17 @@ function Show-SettingsDialog {
         $Settings.autoCheck = [bool]$chAuto.Tag.On
         $Settings.closeOnPlay = [bool]$chClose.Tag.On
         $Settings.accent = $accKeys[[Math]::Max(0, $cbAcc.SelectedIndex)]
+        $newTheme = $themeKeys[[Math]::Max(0, $cbTheme.SelectedIndex)]
+        $themeChanged = ([string]$Settings.theme -ne $newTheme)
+        $Settings.theme = $newTheme
         $Settings.launcherPath = $tbLauncher.Text.Trim()
         if ($tbMc.Text.Trim()) { $Settings.mcDir = $tbMc.Text.Trim() }
         Save-MhSettings $Settings
+        if ($themeChanged) {
+            # the whole window is rebuilt in the new colours
+            Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $ScriptDir 'MineHub.ps1')`"", '-Child') -WindowStyle Hidden
+            $form.Close(); return
+        }
         Apply-Accent
         Write-MhLog 'Налаштування збережено'
         # memory / profile changes are written on the next update; do it now if the pack is installed

@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.9'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.9 (private friends server)'
+$script:LauncherVersion = '1.2.4'
+$script:UserAgent = 'MineHubSMP-Launcher/1.2.4 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
@@ -41,9 +41,10 @@ function Get-MhSettings {
         autoCheck     = $true
         defaultShader = $true
         accent        = 'green'
+        theme         = 'graphite'
     }
     if ($s) {
-        foreach ($k in @('manifestUrl', 'launcherPath', 'mcDir', 'accent')) {
+        foreach ($k in @('manifestUrl', 'launcherPath', 'mcDir', 'accent', 'theme')) {
             if ($s.PSObject.Properties[$k] -and $s.$k) { $o[$k] = [string]$s.$k }
         }
         if ($s.PSObject.Properties['ramGb']) { try { $o.ramGb = [int]$s.ramGb } catch {} }
@@ -537,10 +538,17 @@ function Compare-SemVer([string]$a, [string]$b) {
     try { return ([version]$a).CompareTo([version]$b) } catch { return [string]::Compare($a, $b) }
 }
 
+# The launcher is two script files; the installed version is the lower of the two markers.
+function Get-LocalLauncherVersion {
+    $v = $script:LauncherVersion
+    if ($script:UiVersion -and (Compare-SemVer $script:UiVersion $v) -lt 0) { $v = $script:UiVersion }
+    return $v
+}
+
 function Update-LauncherFiles($manifest, [string]$scriptDir) {
     if (-not $manifest.PSObject.Properties['launcher']) { return $false }
     $l = $manifest.launcher
-    if (-not $l.version -or (Compare-SemVer ([string]$l.version) $script:LauncherVersion) -le 0) { return $false }
+    if (-not $l.version -or (Compare-SemVer ([string]$l.version) (Get-LocalLauncherVersion)) -le 0) { return $false }
     $got = @()
     foreach ($f in @($l.files)) {
         $name = [IO.Path]::GetFileName([string]$f.name)
@@ -548,16 +556,18 @@ function Update-LauncherFiles($manifest, [string]$scriptDir) {
         Save-RemoteFile ([string]$f.url) $tmp
         $got += [pscustomobject]@{ Tmp = $tmp; Dest = (Join-Path $scriptDir $name) }
     }
-    # Guard against a restart loop: the downloaded core must really be the announced version
-    # (GitHub may still serve the old cached files for a few minutes).
-    $core = $got | Where-Object { $_.Dest -like '*MineHub.Core.ps1' } | Select-Object -First 1
-    if ($core) {
-        $m = [regex]::Match([IO.File]::ReadAllText($core.Tmp), "LauncherVersion = '([^']+)'")
-        if (-not $m.Success -or (Compare-SemVer $m.Groups[1].Value ([string]$l.version)) -lt 0) {
-            foreach ($g in $got) { Remove-Item $g.Tmp -Force -ErrorAction SilentlyContinue }
-            Write-MhLog "Нова версія лаунчера ще не доступна для завантаження — спробую пізніше"
-            return $false
-        }
+    # Guard against a restart loop / mixed versions: GitHub may still serve old cached copies
+    # for a few minutes, so every downloaded script must already carry the announced version.
+    $ok = $true
+    foreach ($g in $got) {
+        if ($g.Dest -notlike '*.ps1') { continue }
+        $m = [regex]::Match([IO.File]::ReadAllText($g.Tmp), "(?:LauncherVersion|UiVersion) = '([^']+)'")
+        if (-not $m.Success -or (Compare-SemVer $m.Groups[1].Value ([string]$l.version)) -lt 0) { $ok = $false }
+    }
+    if (-not $ok) {
+        foreach ($g in $got) { Remove-Item $g.Tmp -Force -ErrorAction SilentlyContinue }
+        Write-MhLog "Нова версія лаунчера ще не доступна для завантаження — спробую пізніше"
+        return $false
     }
     foreach ($g in $got) { Move-Item $g.Tmp $g.Dest -Force }
     return $true
