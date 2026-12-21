@@ -1,6 +1,6 @@
 {
   "name": "MineHub SMP",
-  "pack_version": "1.0.0",
+  "pack_version": "1.0.1",
   "minecraft": "26.4.1",
   "accept_game_versions": ["26.4"],
   "loader": "fabric",
@@ -10,14 +10,14 @@
     "address": "Whysoez98.aternos.me:50860"
   },
   "news": [
-    "Пак 1.0.0 — старт MineHub SMP! Карта на M, зум на C, могилки після смерті.",
+    "Пак 1.0.1 — додано зум на C (Ok Zoomer). Карта на M, могилки після смерті.",
     "Перед грою сервер треба запустити на aternos.org. При першому вході: /register пароль пароль"
   ],
   "mods": [
     { "slug": "fabric-api",       "title": "Fabric API",        "note": "основа для модів", "required": true },
     { "slug": "xaeros-minimap",   "title": "Xaero's Minimap",   "note": "мінікарта" },
     { "slug": "xaeros-world-map", "title": "Xaero's World Map", "note": "повна карта на M" },
-    { "slug": "zoomify",          "title": "Zoomify",           "note": "зум на C" },
+    { "slug": "ok-zoomer",        "title": "Ok Zoomer",         "note": "зум на C" },
     { "slug": "sodium",           "title": "Sodium",            "note": "більше FPS" },
     { "slug": "iris",             "title": "Iris",              "note": "шейдери (за бажанням)" },
     { "slug": "modmenu",          "title": "Mod Menu",          "note": "список модів у меню" },
@@ -25,7 +25,7 @@
     { "slug": "jade",             "title": "Jade",              "note": "підказка, на що дивишся" }
   ],
   "launcher": {
-    "version": "1.0.2",
+    "version": "1.0.3",
     "files": [
       { "name": "MineHub.ps1",      "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.ps1" },
       { "name": "MineHub.Core.ps1", "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.Core.ps1" }
