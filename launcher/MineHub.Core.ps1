@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.2'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.2 (private friends server)'
+$script:LauncherVersion = '1.0.3'
+$script:UserAgent = 'MineHubSMP-Launcher/1.0.3 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
@@ -462,12 +462,25 @@ function Update-LauncherFiles($manifest, [string]$scriptDir) {
     if (-not $manifest.PSObject.Properties['launcher']) { return $false }
     $l = $manifest.launcher
     if (-not $l.version -or (Compare-SemVer ([string]$l.version) $script:LauncherVersion) -le 0) { return $false }
+    $got = @()
     foreach ($f in @($l.files)) {
         $name = [IO.Path]::GetFileName([string]$f.name)
         $tmp = Join-Path $scriptDir "$name.new"
         Save-RemoteFile ([string]$f.url) $tmp
-        Move-Item $tmp (Join-Path $scriptDir $name) -Force
+        $got += [pscustomobject]@{ Tmp = $tmp; Dest = (Join-Path $scriptDir $name) }
     }
+    # Guard against a restart loop: the downloaded core must really be the announced version
+    # (GitHub may still serve the old cached files for a few minutes).
+    $core = $got | Where-Object { $_.Dest -like '*MineHub.Core.ps1' } | Select-Object -First 1
+    if ($core) {
+        $m = [regex]::Match([IO.File]::ReadAllText($core.Tmp), "LauncherVersion = '([^']+)'")
+        if (-not $m.Success -or (Compare-SemVer $m.Groups[1].Value ([string]$l.version)) -lt 0) {
+            foreach ($g in $got) { Remove-Item $g.Tmp -Force -ErrorAction SilentlyContinue }
+            Write-MhLog "Нова версія лаунчера ще не доступна для завантаження — спробую пізніше"
+            return $false
+        }
+    }
+    foreach ($g in $got) { Move-Item $g.Tmp $g.Dest -Force }
     return $true
 }
 

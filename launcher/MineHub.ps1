@@ -141,15 +141,16 @@ $footer = New-Object Windows.Forms.Panel
 $footer.Location = New-Object Drawing.Point(0, 540); $footer.Size = New-Object Drawing.Size(900, 70); $footer.BackColor = $C.Header
 $form.Controls.Add($footer)
 $lnkFolder = New-Object Windows.Forms.LinkLabel
-$lnkFolder.Text = '📁 Папка гри'; $lnkFolder.Location = New-Object Drawing.Point(24, 26); $lnkFolder.AutoSize = $true
+$lnkFolder.Text = 'Папка гри'; $lnkFolder.Location = New-Object Drawing.Point(24, 26); $lnkFolder.AutoSize = $true
 $lnkSettings = New-Object Windows.Forms.LinkLabel
-$lnkSettings.Text = '⚙ Налаштування'; $lnkSettings.Location = New-Object Drawing.Point(140, 26); $lnkSettings.AutoSize = $true
+$lnkSettings.Text = 'Налаштування'; $lnkSettings.Location = New-Object Drawing.Point(130, 26); $lnkSettings.AutoSize = $true
 foreach ($l in @($lnkFolder, $lnkSettings)) { $l.LinkColor = $C.Dim; $l.ActiveLinkColor = $C.Orange; $l.Font = New-Font 9.5; $l.LinkBehavior = 'HoverUnderline' }
 $btnUpdate = New-Button '⟳  Оновити' 560 14 150 42 $C.Header $C.Orange
 $btnUpdate.Font = New-Font 12 'Bold'
 $btnPlay = New-Button '▶  Г Р А Т И' 724 14 152 42 $C.Orange ([Drawing.Color]::FromArgb(30, 25, 15))
 $btnPlay.Font = New-Font 12 'Bold'
 $footer.Controls.AddRange(@($lnkFolder, $lnkSettings, $btnUpdate, $btnPlay))
+$btnUpdate.Visible = $false
 
 # ---------- helpers ----------
 $script:LogAction = {
@@ -186,6 +187,11 @@ function Show-Manifest($m) {
     }
 }
 
+function Set-UpdateButton([bool]$visible) {
+    $btnUpdate.Visible = $visible
+    [Windows.Forms.Application]::DoEvents()
+}
+
 function Test-NeedsUpdate {
     $state = Get-MhState
     if (-not $Manifest) { return $true }
@@ -209,12 +215,15 @@ function Refresh-Info([bool]$allowSelfUpdate) {
         }
         Show-Manifest $Manifest
         if (Test-NeedsUpdate) {
+            Set-UpdateButton $true
             Set-Status @('✓ Зв''язок із сервером оновлень є', '⚠ Є оновлення пака', '', 'Натисни «Оновити» або одразу «Грати»') $C.Orange
         } else {
+            Set-UpdateButton $false
             $st = Get-MhState
             Set-Status @('✓ Fabric встановлено', "✓ Моди актуальні (pack $($Manifest.pack_version))", '✓ Сервер у списку серверів', '', 'Можна грати!') $C.Green
         }
     } catch {
+        Set-UpdateButton $true
         Set-Status @('✗ Не вдалося отримати маніфест', '', $_.Exception.Message) $C.Red
         Write-MhLog "Помилка: $($_.Exception.Message)"
     }
@@ -243,9 +252,11 @@ function Do-Update {
         $r = Invoke-MhUpdate $Settings $ScriptDir $ConfirmForeign $Progress
         $script:Manifest = $r.Manifest
         Show-Manifest $Manifest
+        Set-UpdateButton $false
         Set-Status @("✓ Fabric: $($r.VersionId)", "✓ Модів у паку: $($r.Mods.Count) (нових файлів: $($r.Downloaded))", '✓ Сервер у списку серверів', '', 'Можна грати!') $C.Green
         return $true
     } catch {
+        Set-UpdateButton $true
         Set-Status @('✗ Помилка оновлення', '', $_.Exception.Message) $C.Red
         Write-MhLog "Помилка: $($_.Exception.Message)"
         return $false
