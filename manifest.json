@@ -28,11 +28,11 @@
   ],
   "default_shader": "makeup-ultra-fast-shaders",
   "launcher": {
-    "version": "1.0.5",
+    "version": "1.0.6",
     "files": [
       { "name": "MineHub.ps1",      "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.ps1" },
       { "name": "MineHub.Core.ps1", "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.Core.ps1" },
-      { "name": "banner.png",       "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/banner.png" },
+      { "name": "logo.png",         "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/logo.png" },
       { "name": "minehub.ico",      "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/minehub.ico" }
     ]
   }
