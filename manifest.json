@@ -1,6 +1,6 @@
 {
   "name": "MineHub SMP",
-  "pack_version": "1.0.1",
+  "pack_version": "1.0.2",
   "minecraft": "26.4.1",
   "accept_game_versions": ["26.4"],
   "loader": "fabric",
@@ -10,7 +10,7 @@
     "address": "Whysoez98.aternos.me:50860"
   },
   "news": [
-    "Пак 1.0.1 — додано зум на C (Ok Zoomer). Карта на M, могилки після смерті.",
+    "Пак 1.0.2 — додано легкі шейдери! За замовчуванням MakeUp Ultra Fast. Змінити або вимкнути: в грі Налаштування → Відео → Шейдери (або клавіша K).",
     "Перед грою сервер треба запустити на aternos.org. При першому вході: /register пароль пароль"
   ],
   "mods": [
@@ -22,10 +22,13 @@
     { "slug": "iris",             "title": "Iris",              "note": "шейдери (за бажанням)" },
     { "slug": "modmenu",          "title": "Mod Menu",          "note": "список модів у меню" },
     { "slug": "appleskin",        "title": "AppleSkin",         "note": "показує ситість їжі" },
-    { "slug": "jade",             "title": "Jade",              "note": "підказка, на що дивишся" }
+    { "slug": "jade",             "title": "Jade",              "note": "підказка, на що дивишся" },
+    { "slug": "makeup-ultra-fast-shaders", "type": "shader", "title": "Шейдер: MakeUp Ultra Fast", "note": "найлегший" },
+    { "slug": "complementary-reimagined",  "type": "shader", "title": "Шейдер: Complementary Reimagined", "note": "красивіший, профіль Low" }
   ],
+  "default_shader": "makeup-ultra-fast-shaders",
   "launcher": {
-    "version": "1.0.3",
+    "version": "1.0.4",
     "files": [
       { "name": "MineHub.ps1",      "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.ps1" },
       { "name": "MineHub.Core.ps1", "url": "https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/launcher/MineHub.Core.ps1" }
