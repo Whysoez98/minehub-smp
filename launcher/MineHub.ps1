@@ -82,7 +82,7 @@ function New-RoundPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
     return $p
 }
 
-function Lighten($c, [int]$v) { [Drawing.Color]::FromArgb([Math]::Min(255, $c.R + $v), [Math]::Min(255, $c.G + $v), [Math]::Min(255, $c.B + $v)) }
+function Lighten($col, [int]$v) { [Drawing.Color]::FromArgb([Math]::Max(0, [Math]::Min(255, $col.R + $v)), [Math]::Max(0, [Math]::Min(255, $col.G + $v)), [Math]::Max(0, [Math]::Min(255, $col.B + $v))) }
 
 function New-Label($text, $x, $y, $w, $h, $font, $color) {
     $l = New-Object Windows.Forms.Label
@@ -455,19 +455,19 @@ function Pick-Launcher {
 
 # ---------- settings dialog ----------
 function New-Check($text, $x, $y, [bool]$value) {
-    $c = New-Object Windows.Forms.CheckBox
-    $c.Text = $text; $c.Location = New-Object Drawing.Point($x, $y); $c.AutoSize = $true; $c.Checked = $value
-    $c.ForeColor = $C.Text; $c.Font = $F.Body; $c.FlatStyle = 'Flat'; $c.BackColor = [Drawing.Color]::Transparent
-    $c.FlatAppearance.BorderColor = $C.Border; $c.FlatAppearance.CheckedBackColor = $script:Accent
-    return $c
+    $ctl = New-Object Windows.Forms.CheckBox
+    $ctl.Text = $text; $ctl.Location = New-Object Drawing.Point($x, $y); $ctl.AutoSize = $true; $ctl.Checked = $value
+    $ctl.ForeColor = $C.Text; $ctl.Font = $F.Body; $ctl.FlatStyle = 'Flat'; $ctl.BackColor = [Drawing.Color]::Transparent
+    $ctl.FlatAppearance.BorderColor = $C.Border; $ctl.FlatAppearance.CheckedBackColor = $script:Accent
+    return $ctl
 }
 function New-Combo($x, $y, $w, $items, [int]$index) {
-    $c = New-Object Windows.Forms.ComboBox
-    $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, 26)
-    $c.DropDownStyle = 'DropDownList'; $c.FlatStyle = 'Flat'; $c.BackColor = $C.Card2; $c.ForeColor = $C.Text; $c.Font = $F.Body
-    foreach ($i in $items) { [void]$c.Items.Add($i) }
-    $c.SelectedIndex = [Math]::Max(0, [Math]::Min($index, $items.Count - 1))
-    return $c
+    $ctl = New-Object Windows.Forms.ComboBox
+    $ctl.Location = New-Object Drawing.Point($x, $y); $ctl.Size = New-Object Drawing.Size($w, 26)
+    $ctl.DropDownStyle = 'DropDownList'; $ctl.FlatStyle = 'Flat'; $ctl.BackColor = $C.Card2; $ctl.ForeColor = $C.Text; $ctl.Font = $F.Body
+    foreach ($i in $items) { [void]$ctl.Items.Add($i) }
+    $ctl.SelectedIndex = [Math]::Max(0, [Math]::Min($index, $items.Count - 1))
+    return $ctl
 }
 function New-TextField($x, $y, $w, $value) {
     $t = New-Object Windows.Forms.TextBox
@@ -477,11 +477,11 @@ function New-TextField($x, $y, $w, $value) {
 }
 
 function Show-SettingsDialog {
-    $f = New-Object Windows.Forms.Form
-    $f.Text = 'Налаштування · MineHub SMP'; $f.ClientSize = New-Object Drawing.Size(600, 560); $f.StartPosition = 'CenterParent'
-    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.BackColor = $C.Bg; $f.ForeColor = $C.Text
-    if ($form.Icon) { $f.Icon = $form.Icon }
-    Set-DoubleBuffer $f
+    $dlgForm = New-Object Windows.Forms.Form
+    $dlgForm.Text = 'Налаштування · MineHub SMP'; $dlgForm.ClientSize = New-Object Drawing.Size(600, 560); $dlgForm.StartPosition = 'CenterParent'
+    $dlgForm.FormBorderStyle = 'FixedDialog'; $dlgForm.MaximizeBox = $false; $dlgForm.MinimizeBox = $false; $dlgForm.BackColor = $C.Bg; $dlgForm.ForeColor = $C.Text
+    if ($form.Icon) { $dlgForm.Icon = $form.Icon }
+    Set-DoubleBuffer $dlgForm
 
     # --- Гра ---
     $cGame = New-Card 20 16 560 136
@@ -524,15 +524,15 @@ function Show-SettingsDialog {
     $bAppDir = New-RoundButton 'Папка лаунчера' 188 510 140 38 'outline' $F.Small
     $bCancel = New-RoundButton 'Скасувати' 368 510 100 38 'outline' $F.Small
     $bSave   = New-RoundButton 'Зберегти' 476 510 104 38 'fill' $F.Button
-    $f.Controls.AddRange(@($cGame, $cApp, $cPath, $bVerify, $bAppDir, $bCancel, $bSave))
-    $f.Tag = 'cancel'
-    $bVerify.Add_Click({ $f.Tag = 'verify'; $f.Close() })
+    $dlgForm.Controls.AddRange(@($cGame, $cApp, $cPath, $bVerify, $bAppDir, $bCancel, $bSave))
+    $dlgForm.Tag = 'cancel'
+    $bVerify.Add_Click({ $dlgForm.Tag = 'verify'; $dlgForm.Close() })
     $bAppDir.Add_Click({ Start-Process explorer.exe $ScriptDir })
-    $bCancel.Add_Click({ $f.Tag = 'cancel'; $f.Close() })
-    $bSave.Add_Click({ $f.Tag = 'save'; $f.Close() })
-    [void]$f.ShowDialog($form)
+    $bCancel.Add_Click({ $dlgForm.Tag = 'cancel'; $dlgForm.Close() })
+    $bSave.Add_Click({ $dlgForm.Tag = 'save'; $dlgForm.Close() })
+    [void]$dlgForm.ShowDialog($form)
 
-    if ($f.Tag -eq 'save') {
+    if ($dlgForm.Tag -eq 'save') {
         $Settings.ramGb = $ramOpts[[Math]::Max(0, $cbRam.SelectedIndex)]
         $Settings.defaultShader = $chShader.Checked
         $Settings.autoCheck = $chAuto.Checked
@@ -546,7 +546,7 @@ function Show-SettingsDialog {
         # memory / profile changes are written on the next update; do it now if the pack is installed
         if ((Get-MhState).versionId) { [void](Set-LauncherProfile $Settings.mcDir (Get-MhState).versionId 'MineHub SMP' ([int]$Settings.ramGb)) }
         Refresh-Info $false
-    } elseif ($f.Tag -eq 'verify') {
+    } elseif ($dlgForm.Tag -eq 'verify') {
         $st = Get-MhState; $st.packVersion = ''; Save-MhState $st
         [void](Do-Update)
     }
