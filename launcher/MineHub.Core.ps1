@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.3'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.3 (private friends server)'
+$script:LauncherVersion = '1.0.4'
+$script:UserAgent = 'MineHubSMP-Launcher/1.0.4 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
@@ -125,6 +125,18 @@ function Resolve-ModrinthVersion([string]$project, $gameVersions, [string]$loade
     return @($ranked)[0]
 }
 
+# Shader packs work across game versions, so only the Iris loader is filtered; newest release wins.
+function Resolve-ShaderVersion([string]$project, [string]$pinnedVersionId) {
+    if ($pinnedVersionId) { return (Get-RemoteJson "https://api.modrinth.com/v2/version/$pinnedVersionId") }
+    $q = 'loaders=' + [uri]::EscapeDataString((ConvertTo-JsonArrayString @('iris')))
+    $versions = @(Get-RemoteJson "https://api.modrinth.com/v2/project/$project/version?$q")
+    if ($versions.Count -eq 0) { return $null }
+    $ranked = $versions | Sort-Object -Property `
+        @{ Expression = { switch ($_.version_type) { 'release' { 0 } 'beta' { 1 } default { 2 } } } }, `
+        @{ Expression = { [DateTime]$_.date_published }; Descending = $true }
+    return @($ranked)[0]
+}
+
 function Get-PrimaryFile($version) {
     $files = @($version.files)
     $p = $files | Where-Object { $_.primary } | Select-Object -First 1
@@ -143,14 +155,18 @@ function Resolve-ModList($manifest) {
     foreach ($m in @($manifest.mods)) {
         $pin = ''; if ($m.PSObject.Properties['version_id']) { $pin = [string]$m.version_id }
         $req = $false; if ($m.PSObject.Properties['required']) { $req = [bool]$m.required }
-        $queue.Enqueue([pscustomobject]@{ project = [string]$m.slug; pin = $pin; required = $req; from = '' })
+        $type = 'mod'; if ($m.PSObject.Properties['type'] -and $m.type) { $type = [string]$m.type }
+        $queue.Enqueue([pscustomobject]@{ project = [string]$m.slug; pin = $pin; required = $req; from = ''; type = $type })
     }
     while ($queue.Count -gt 0) {
         $item = $queue.Dequeue()
         if ($seen.ContainsKey($item.project)) { continue }
         Write-MhLog "Шукаю мод: $($item.project)"
         $v = $null
-        try { $v = Resolve-ModrinthVersion $item.project $gv $loader $item.pin } catch { $v = $null; Write-MhLog "  помилка запиту: $($_.Exception.Message)" }
+        try {
+            if ($item.type -eq 'shader') { $v = Resolve-ShaderVersion $item.project $item.pin }
+            else { $v = Resolve-ModrinthVersion $item.project $gv $loader $item.pin }
+        } catch { $v = $null; Write-MhLog "  помилка запиту: $($_.Exception.Message)" }
         if (-not $v) {
             $msg = "Мод '$($item.project)' не знайдено для Minecraft $($gv -join ', ')"
             if ($item.required -and -not $item.from) { throw $msg }
@@ -169,10 +185,12 @@ function Resolve-ModList($manifest) {
             url      = [string]$f.url
             sha512   = [string]$f.hashes.sha512
             dependency = [bool]$item.from
+            folder   = $(if ($item.type -eq 'shader') { 'shaderpacks' } else { 'mods' })
         })
+        if ($item.type -eq 'shader') { continue }
         foreach ($d in @($v.dependencies)) {
             if ($d.dependency_type -eq 'required' -and $d.project_id -and -not $seen.ContainsKey([string]$d.project_id)) {
-                $queue.Enqueue([pscustomobject]@{ project = [string]$d.project_id; pin = ''; required = $true; from = $item.project })
+                $queue.Enqueue([pscustomobject]@{ project = [string]$d.project_id; pin = ''; required = $true; from = $item.project; type = 'mod' })
             }
         }
     }
@@ -424,11 +442,48 @@ function Sync-Mods([string]$mcDir, $targets, $state, [scriptblock]$confirmUnmana
     return $downloaded
 }
 
+# Shader packs: keep ours in sync, never touch packs the player added himself.
+function Sync-Shaders([string]$mcDir, $targets, $state, [scriptblock]$progress) {
+    $dir = Join-Path $mcDir 'shaderpacks'
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $wanted = @{}; foreach ($t in $targets) { $wanted[$t.filename.ToLowerInvariant()] = $true }
+    $old = @(); if ($state.PSObject.Properties['shaders']) { $old = @($state.shaders) }
+    foreach ($f in $old) {
+        if ($f -and -not $wanted.ContainsKey(([string]$f).ToLowerInvariant())) {
+            $p = Join-Path $dir $f; if (Test-Path $p) { Remove-Item $p -Force; Write-MhLog "Видалено старий шейдер: $f" }
+        }
+    }
+    $n = 0
+    foreach ($t in $targets) {
+        $dest = Join-Path $dir $t.filename
+        if ((Test-Path $dest) -and (Get-Sha512 $dest) -eq $t.sha512.ToLowerInvariant()) { continue }
+        Write-MhLog "Завантажую шейдер $($t.filename)"
+        $tmp = "$dest.part"
+        Save-RemoteFile $t.url $tmp
+        if ((Get-Sha512 $tmp) -ne $t.sha512.ToLowerInvariant()) { Remove-Item $tmp -Force; throw "Файл $($t.filename) пошкоджений" }
+        Move-Item $tmp $dest -Force
+        $n++
+    }
+    $state | Add-Member -Force shaders @($targets | ForEach-Object { $_.filename })
+    return $n
+}
+
+# Turns on the default shader only if the player has never configured Iris himself.
+function Set-DefaultShader([string]$mcDir, [string]$filename) {
+    $cfg = Join-Path $mcDir 'config\iris.properties'
+    if (Test-Path $cfg) { return }
+    Write-TextNoBom $cfg "shaderPack=$filename`nenableShaders=true`n"
+    Write-MhLog "Увімкнено шейдер за замовчуванням: $filename"
+}
+
 # Quick check without network: are all files from the last update still in place?
 function Test-LocalInstall($settings, $state) {
     if (-not $state.versionId) { return $false }
     if (-not (Test-Path (Join-Path $settings.mcDir "versions\$($state.versionId)\$($state.versionId).json"))) { return $false }
     foreach ($f in @($state.files)) { if ($f -and -not (Test-Path (Join-Path $settings.mcDir "mods\$f"))) { return $false } }
+    if ($state.PSObject.Properties['shaders']) {
+        foreach ($f in @($state.shaders)) { if ($f -and -not (Test-Path (Join-Path $settings.mcDir "shaderpacks\$f"))) { return $false } }
+    }
     return $true
 }
 
@@ -440,8 +495,16 @@ function Invoke-MhUpdate($settings, [string]$scriptDir, [scriptblock]$confirmUnm
     $loaderVer = 'latest'; if ($manifest.PSObject.Properties['loader_version'] -and $manifest.loader_version) { $loaderVer = [string]$manifest.loader_version }
     $versionId = Install-FabricProfile $settings.mcDir ([string]$manifest.minecraft) $loaderVer
     [void](Set-LauncherProfile $settings.mcDir $versionId ([string]$manifest.name))
-    $mods = Resolve-ModList $manifest
+    $all = Resolve-ModList $manifest
+    $mods = New-Object System.Collections.ArrayList
+    $shaders = New-Object System.Collections.ArrayList
+    foreach ($x in $all) { if ($x.folder -eq 'shaderpacks') { [void]$shaders.Add($x) } else { [void]$mods.Add($x) } }
     $n = Sync-Mods $settings.mcDir $mods $state $confirmUnmanaged $progress
+    $n += Sync-Shaders $settings.mcDir $shaders $state $progress
+    if ($manifest.PSObject.Properties['default_shader'] -and $manifest.default_shader) {
+        $def = $shaders | Where-Object { $_.name -eq [string]$manifest.default_shader } | Select-Object -First 1
+        if ($def) { try { Set-DefaultShader $settings.mcDir $def.filename } catch { Write-MhLog "Не вдалося увімкнути шейдер: $($_.Exception.Message)" } }
+    }
     if ($manifest.PSObject.Properties['server'] -and $manifest.server.address) {
         try { Add-ServerEntry $settings.mcDir ([string]$manifest.server.name) ([string]$manifest.server.address) }
         catch { Write-MhLog "Не вдалося додати сервер у список: $($_.Exception.Message)" }
