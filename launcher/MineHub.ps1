@@ -30,26 +30,59 @@ trap {
 }
 . (Join-Path $ScriptDir 'MineHub.Core.ps1')
 
-# ---------- colours (USB hub + grass block) ----------
+# ---------- theme ----------
 $C = @{
-    Bg       = [Drawing.Color]::FromArgb(27, 28, 30)
-    Panel    = [Drawing.Color]::FromArgb(38, 40, 44)
-    Port     = [Drawing.Color]::FromArgb(18, 18, 20)
-    PortRim  = [Drawing.Color]::FromArgb(70, 72, 78)
-    Contact  = [Drawing.Color]::FromArgb(150, 152, 158)
-    Text     = [Drawing.Color]::FromArgb(232, 232, 224)
-    Dim      = [Drawing.Color]::FromArgb(140, 144, 150)
-    Grass    = [Drawing.Color]::FromArgb(86, 146, 46)
-    GrassDk  = [Drawing.Color]::FromArgb(52, 96, 28)
-    Dirt     = [Drawing.Color]::FromArgb(126, 88, 60)
-    DirtDk   = [Drawing.Color]::FromArgb(84, 58, 40)
-    LedOn    = [Drawing.Color]::FromArgb(90, 255, 90)
-    LedWarn  = [Drawing.Color]::FromArgb(255, 190, 60)
-    LedErr   = [Drawing.Color]::FromArgb(255, 80, 70)
-    LedOff   = [Drawing.Color]::FromArgb(70, 72, 76)
+    Bg      = [Drawing.Color]::FromArgb(15, 17, 21)
+    Card    = [Drawing.Color]::FromArgb(23, 26, 33)
+    Card2   = [Drawing.Color]::FromArgb(30, 34, 43)
+    Border  = [Drawing.Color]::FromArgb(40, 45, 56)
+    Socket  = [Drawing.Color]::FromArgb(10, 11, 14)
+    Text    = [Drawing.Color]::FromArgb(230, 232, 238)
+    Dim     = [Drawing.Color]::FromArgb(138, 147, 166)
+    LedOn   = [Drawing.Color]::FromArgb(61, 220, 132)
+    LedWarn = [Drawing.Color]::FromArgb(255, 184, 64)
+    LedErr  = [Drawing.Color]::FromArgb(255, 92, 92)
+    LedOff  = [Drawing.Color]::FromArgb(70, 76, 90)
 }
+$Accents = [ordered]@{
+    green  = @{ Name = 'Зелений';     Color = [Drawing.Color]::FromArgb(61, 220, 132) }
+    blue   = @{ Name = 'Синій';       Color = [Drawing.Color]::FromArgb(84, 140, 255) }
+    purple = @{ Name = 'Фіолетовий';  Color = [Drawing.Color]::FromArgb(162, 112, 255) }
+    orange = @{ Name = 'Помаранчевий'; Color = [Drawing.Color]::FromArgb(255, 146, 64) }
+}
+
+$Settings = Get-MhSettings
+function Get-Accent { $a = $Accents[[string]$Settings.accent]; if (-not $a) { $a = $Accents['green'] }; return $a.Color }
+$script:Accent = Get-Accent
+
 function New-Font([float]$size, [string]$style = 'Regular', [string]$family = 'Segoe UI') { New-Object Drawing.Font($family, $size, [Drawing.FontStyle]$style) }
-$MonoBold = New-Font 9 'Bold' 'Consolas'
+$F = @{
+    Title  = New-Font 20 'Bold' 'Segoe UI Semibold'
+    Sub    = New-Font 9 'Regular' 'Consolas'
+    Cap    = New-Font 8 'Bold'
+    Value  = New-Font 10.5 'Bold' 'Segoe UI Semibold'
+    Body   = New-Font 9.5
+    Small  = New-Font 9
+    Button = New-Font 10.5 'Bold' 'Segoe UI Semibold'
+    Play   = New-Font 12 'Bold' 'Segoe UI Semibold'
+}
+
+function Set-DoubleBuffer($ctl) {
+    try { $ctl.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'Instance,NonPublic').SetValue($ctl, $true, $null) } catch {}
+}
+
+function New-RoundPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $p = New-Object Drawing.Drawing2D.GraphicsPath
+    $d = [Math]::Min($r * 2, [Math]::Min($w, $h))
+    $p.AddArc($x, $y, $d, $d, 180, 90)
+    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return $p
+}
+
+function Lighten($c, [int]$v) { [Drawing.Color]::FromArgb([Math]::Min(255, $c.R + $v), [Math]::Min(255, $c.G + $v), [Math]::Min(255, $c.B + $v)) }
 
 function New-Label($text, $x, $y, $w, $h, $font, $color) {
     $l = New-Object Windows.Forms.Label
@@ -57,201 +90,256 @@ function New-Label($text, $x, $y, $w, $h, $font, $color) {
     $l.Font = $font; $l.ForeColor = $color; $l.BackColor = [Drawing.Color]::Transparent
     return $l
 }
-function New-Section($text, $x, $y) { New-Label $text $x $y 400 16 $MonoBold $C.Dim }
 
-# Round LED made from a panel clipped to a circle
-function New-Led($x, $y, $size = 12) {
+# Rounded card. Paint hook draws the rounded body; optional extra painter scriptblock gets (graphics, card).
+function New-Card($x, $y, $w, $h, [scriptblock]$extra = $null) {
     $p = New-Object Windows.Forms.Panel
-    $p.Location = New-Object Drawing.Point($x, $y); $p.Size = New-Object Drawing.Size($size, $size)
-    $gp = New-Object Drawing.Drawing2D.GraphicsPath
-    $gp.AddEllipse(0, 0, $size, $size)
-    $p.Region = New-Object Drawing.Region($gp)
-    $p.BackColor = $C.LedOff
+    $p.Location = New-Object Drawing.Point($x, $y); $p.Size = New-Object Drawing.Size($w, $h)
+    $p.BackColor = $C.Bg
+    Set-DoubleBuffer $p
+    $p.Tag = @{ Extra = $extra; Led = $C.LedOff }
+    $p.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+        $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 14
+        $g.FillPath((New-Object Drawing.SolidBrush($C.Card)), $path)
+        $g.DrawPath((New-Object Drawing.Pen($C.Border, 1)), $path)
+        if ($s.Tag.Extra) { & $s.Tag.Extra $g $s }
+    })
     return $p
 }
 
-# Pixel-style button: solid face, darker 3px bottom edge, light top edge
-function New-PixelButton($text, $x, $y, $w, $h, $face, $edge, $fore) {
+# Rounded button: 'fill' (accent) or 'outline'
+function New-RoundButton($text, $x, $y, $w, $h, [string]$style, $font) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object Drawing.Point($x, $y); $b.Size = New-Object Drawing.Size($w, $h)
-    $b.FlatStyle = 'Flat'; $b.BackColor = $face; $b.ForeColor = $fore; $b.Cursor = 'Hand'
-    $b.FlatAppearance.BorderSize = 3; $b.FlatAppearance.BorderColor = $edge
-    $b.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb([Math]::Min(255, $face.R + 18), [Math]::Min(255, $face.G + 18), [Math]::Min(255, $face.B + 18))
-    $b.FlatAppearance.MouseDownBackColor = $edge
-    $b.Font = New-Font 12 'Bold' 'Consolas'
+    $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.Cursor = 'Hand'
+    $b.Font = $font; $b.TabStop = $false
+    $b.Tag = @{ Style = $style; Hover = $false; Down = $false }
+    Set-DoubleBuffer $b
+    $b.Add_MouseEnter({ $this.Tag.Hover = $true; $this.Invalidate() })
+    $b.Add_MouseLeave({ $this.Tag.Hover = $false; $this.Tag.Down = $false; $this.Invalidate() })
+    $b.Add_MouseDown({ $this.Tag.Down = $true; $this.Invalidate() })
+    $b.Add_MouseUp({ $this.Tag.Down = $false; $this.Invalidate() })
+    $b.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+        $under = $s.Parent.BackColor
+        if ($s.Parent.Tag -is [hashtable] -and $s.Parent.Tag.ContainsKey('Extra')) { $under = $C.Card }
+        $g.Clear($under)
+        $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 10
+        $acc = $script:Accent
+        if ($s.Tag.Style -eq 'fill') {
+            $face = $acc
+            if (-not $s.Enabled) { $face = $C.Border } elseif ($s.Tag.Down) { $face = Lighten $acc -30 } elseif ($s.Tag.Hover) { $face = Lighten $acc 25 }
+            $g.FillPath((New-Object Drawing.SolidBrush($face)), $path)
+            $fore = [Drawing.Color]::FromArgb(12, 14, 18)
+        } else {
+            $fill = $C.Card; if ($s.Tag.Hover) { $fill = $C.Card2 }
+            $g.FillPath((New-Object Drawing.SolidBrush($fill)), $path)
+            $bc = $C.Border; if ($s.Tag.Hover -or $s.Tag.Style -eq 'accent-outline') { $bc = $acc }
+            $g.DrawPath((New-Object Drawing.Pen($bc, 1.5)), $path)
+            $fore = $C.Text; if ($s.Tag.Style -eq 'accent-outline') { $fore = $acc }
+            if (-not $s.Enabled) { $fore = $C.Dim }
+        }
+        [Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $s.Font, $s.ClientRectangle, $fore, [Windows.Forms.TextFormatFlags]'HorizontalCenter,VerticalCenter,SingleLine')
+    })
     return $b
 }
 
-# A "USB port" card: dark socket with contacts, LED, title and value
-function New-PortCard($x, $y, $w, $title) {
-    $card = New-Object Windows.Forms.Panel
-    $card.Location = New-Object Drawing.Point($x, $y); $card.Size = New-Object Drawing.Size($w, 74); $card.BackColor = $C.Panel
-    $sock = New-Object Windows.Forms.Panel
-    $sock.Location = New-Object Drawing.Point(12, 14); $sock.Size = New-Object Drawing.Size(46, 26); $sock.BackColor = $C.PortRim
-    $hole = New-Object Windows.Forms.Panel
-    $hole.Location = New-Object Drawing.Point(4, 4); $hole.Size = New-Object Drawing.Size(38, 18); $hole.BackColor = $C.Port
-    $tongue = New-Object Windows.Forms.Panel
-    $tongue.Location = New-Object Drawing.Point(6, 4); $tongue.Size = New-Object Drawing.Size(26, 5); $tongue.BackColor = $C.Contact
-    $hole.Controls.Add($tongue); $sock.Controls.Add($hole); $card.Controls.Add($sock)
-    $led = New-Led 29 48 10
-    $card.Controls.Add($led)
-    $t = New-Label $title 70 10 ($w - 80) 16 $MonoBold $C.Dim
-    $v = New-Label '…' 70 28 ($w - 80) 40 (New-Font 10 'Bold') $C.Text
-    $card.Controls.AddRange(@($t, $v))
-    return [pscustomobject]@{ Card = $card; Led = $led; Value = $v }
+# USB-C socket drawn at (x,y), w x h
+function Draw-UsbC($g, [float]$x, [float]$y, [float]$w, [float]$h, $rim) {
+    $outer = New-RoundPath $x $y $w $h ($h / 2)
+    $g.FillPath((New-Object Drawing.SolidBrush($C.Socket)), $outer)
+    $g.DrawPath((New-Object Drawing.Pen($rim, 1.5)), $outer)
+    $tw = $w * 0.56; $th = [Math]::Max(3, $h * 0.2)
+    $tongue = New-RoundPath ($x + ($w - $tw) / 2) ($y + ($h - $th) / 2) $tw $th ($th / 2)
+    $g.FillPath((New-Object Drawing.SolidBrush($C.Dim)), $tongue)
 }
 
-# ---------- state ----------
-$Settings = Get-MhSettings
-$Manifest = $null
-$HintShown = $false
-$ModLed = $C.LedOff
+function Draw-Led($g, [float]$x, [float]$y, [float]$d, $color) {
+    if ($color -ne $C.LedOff) {
+        $glow = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(50, $color.R, $color.G, $color.B))
+        $g.FillEllipse($glow, $x - 3, $y - 3, $d + 6, $d + 6)
+    }
+    $g.FillEllipse((New-Object Drawing.SolidBrush($color)), $x, $y, $d, $d)
+}
 
 # ---------- form ----------
 $form = New-Object Windows.Forms.Form
 $form.Text = 'MineHub SMP'
-$form.ClientSize = New-Object Drawing.Size(900, 640)
+$form.ClientSize = New-Object Drawing.Size(900, 630)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false
 $form.BackColor = $C.Bg; $form.ForeColor = $C.Text
+Set-DoubleBuffer $form
 $iconPath = Join-Path $ScriptDir 'minehub.ico'
-# load images from memory so self-update can replace the files while the window is open
 if (Test-Path $iconPath) { try { $form.Icon = New-Object Drawing.Icon((New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($iconPath)))) } catch {} }
 
-# banner
-$banner = New-Object Windows.Forms.PictureBox
-$banner.Location = New-Object Drawing.Point(0, 0); $banner.Size = New-Object Drawing.Size(900, 130)
-$bannerPath = Join-Path $ScriptDir 'banner.png'
-$banner.BackColor = $C.GrassDk
-if (Test-Path $bannerPath) { try { $banner.Image = [Drawing.Image]::FromStream((New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($bannerPath)))) } catch {} }
-$form.Controls.Add($banner)
-$sub = New-Label "pack — · launcher $script:LauncherVersion" 142 66 560 18 (New-Font 9.5 'Bold' 'Consolas') $C.LedOn
-$sub.Parent = $banner
-$banner.Controls.Add($sub)
+# header
+$logo = New-Object Windows.Forms.PictureBox
+$logo.Location = New-Object Drawing.Point(24, 18); $logo.Size = New-Object Drawing.Size(60, 60); $logo.SizeMode = 'Zoom'; $logo.BackColor = $C.Bg
+$logoPath = Join-Path $ScriptDir 'logo.png'
+if (Test-Path $logoPath) { try { $logo.Image = [Drawing.Image]::FromStream((New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes($logoPath)))) } catch {} }
+$form.Controls.Add($logo)
+$form.Controls.Add((New-Label 'MineHub SMP' 94 16 420 38 $F.Title $C.Text))
+$sub = New-Label "launcher $script:LauncherVersion" 97 54 520 18 $F.Sub $C.Dim
+$form.Controls.Add($sub)
 
-# ports row
-$portW = 276
-$pFabric = New-PortCard 24 146 $portW 'USB-1 · FABRIC'
-$pPack   = New-PortCard 312 146 $portW 'USB-2 · ПАК МОДІВ'
-$pServer = New-PortCard 600 146 $portW 'USB-3 · СЕРВЕР'
+# status pill on the right of the header
+$pill = New-Object Windows.Forms.Panel
+$pill.Location = New-Object Drawing.Point(676, 30); $pill.Size = New-Object Drawing.Size(200, 34); $pill.BackColor = $C.Bg
+Set-DoubleBuffer $pill
+$pill.Tag = @{ Text = 'перевірка…'; Led = $C.LedOff }
+$pill.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+    $path = New-RoundPath 0.5 0.5 ($s.Width - 1.5) ($s.Height - 1.5) 16
+    $g.FillPath((New-Object Drawing.SolidBrush($C.Card)), $path)
+    $g.DrawPath((New-Object Drawing.Pen($C.Border, 1)), $path)
+    Draw-Led $g 14 12 10 $s.Tag.Led
+    $r = New-Object Drawing.Rectangle(32, 0, ($s.Width - 40), $s.Height)
+    [Windows.Forms.TextRenderer]::DrawText($g, $s.Tag.Text, $F.Small, $r, $C.Text, [Windows.Forms.TextFormatFlags]'Left,VerticalCenter,SingleLine,EndEllipsis')
+})
+$form.Controls.Add($pill)
+
+$sep = New-Object Windows.Forms.Panel
+$sep.Location = New-Object Drawing.Point(24, 94); $sep.Size = New-Object Drawing.Size(852, 1); $sep.BackColor = $C.Border
+$form.Controls.Add($sep)
+
+# ---------- port cards ----------
+$PortPainter = {
+    param($g, $card)
+    Draw-UsbC $g 16 18 54 22 $C.Border
+    Draw-Led $g 38 52 8 $card.Tag.Led
+}
+function New-Port($x, $title) {
+    $card = New-Card $x 110 276 84 $PortPainter
+    $card.Controls.Add((New-Label $title 86 16 180 16 $F.Cap $C.Dim))
+    $v = New-Label '—' 86 34 184 22 $F.Value $C.Text
+    $card.Controls.Add($v)
+    return [pscustomobject]@{ Card = $card; Value = $v }
+}
+$pFabric = New-Port 24 'USB-C 1 · FABRIC'
+$pPack   = New-Port 312 'USB-C 2 · ПАК'
+$pServer = New-Port 600 'USB-C 3 · СЕРВЕР'
 $form.Controls.AddRange(@($pFabric.Card, $pPack.Card, $pServer.Card))
-$pServer.Value.Size = New-Object Drawing.Size(196, 20)
-$pServer.Value.Font = New-Font 9.5 'Bold'
-$btnCopy = New-Object Windows.Forms.LinkLabel
-$btnCopy.Text = 'копіювати адресу'; $btnCopy.Location = New-Object Drawing.Point(70, 50); $btnCopy.AutoSize = $true
-$btnCopy.LinkColor = $C.Grass; $btnCopy.ActiveLinkColor = $C.LedOn; $btnCopy.Font = New-Font 9
-$pServer.Card.Controls.Add($btnCopy)
+$pServer.Value.Font = New-Font 9.5 'Bold' 'Segoe UI Semibold'
+$lnkCopy = New-Object Windows.Forms.LinkLabel
+$lnkCopy.Text = 'Копіювати адресу'; $lnkCopy.Location = New-Object Drawing.Point(86, 58); $lnkCopy.AutoSize = $true
+$lnkCopy.Font = $F.Small; $lnkCopy.LinkBehavior = 'HoverUnderline'; $lnkCopy.BackColor = [Drawing.Color]::Transparent
+$pServer.Card.Controls.Add($lnkCopy)
+$pPackHint = New-Label '' 86 58 184 18 $F.Small $C.Dim
+$pPack.Card.Controls.Add($pPackHint)
 
-# connected devices (mods)
-$form.Controls.Add((New-Section 'ПІДКЛЮЧЕНІ ПРИСТРОЇ (МОДИ)' 24 236))
+# ---------- devices (mods) ----------
+$devCard = New-Card 24 210 520 316
+$form.Controls.Add($devCard)
+$devTitle = New-Label 'Підключені пристрої' 18 14 300 22 $F.Value $C.Text
+$devCount = New-Label '' 320 16 182 20 $F.Small $C.Dim
+$devCount.TextAlign = 'TopRight'
+$devCard.Controls.AddRange(@($devTitle, $devCount))
 $modList = New-Object Windows.Forms.ListBox
-$modList.Location = New-Object Drawing.Point(24, 256); $modList.Size = New-Object Drawing.Size(500, 268)
-$modList.BackColor = $C.Panel; $modList.ForeColor = $C.Text; $modList.BorderStyle = 'None'
-$modList.DrawMode = 'OwnerDrawFixed'; $modList.ItemHeight = 24; $modList.Font = New-Font 10
+$modList.Location = New-Object Drawing.Point(10, 44); $modList.Size = New-Object Drawing.Size(500, 262)
+$modList.BackColor = $C.Card; $modList.ForeColor = $C.Text; $modList.BorderStyle = 'None'
+$modList.DrawMode = 'OwnerDrawFixed'; $modList.ItemHeight = 30; $modList.IntegralHeight = $false
+$script:ModLed = $C.LedOff
 $modList.Add_DrawItem({
     param($s, $e)
     if ($e.Index -lt 0) { return }
-    $g = $e.Graphics
-    $g.SmoothingMode = 'AntiAlias'
-    $bg = New-Object Drawing.SolidBrush($C.Panel)
-    $g.FillRectangle($bg, $e.Bounds)
-    $y = $e.Bounds.Y; $x = $e.Bounds.X
-    $port = New-Object Drawing.SolidBrush($C.Port)
-    $g.FillRectangle($port, $x + 8, $y + 7, 22, 10)
-    $cont = New-Object Drawing.SolidBrush($C.Contact)
-    $g.FillRectangle($cont, $x + 11, $y + 8, 14, 3)
-    $led = New-Object Drawing.SolidBrush($script:ModLed)
-    $g.FillEllipse($led, $x + 38, $y + 8, 8, 8)
-    $txt = [string]$s.Items[$e.Index]
-    $parts = $txt -split '\|', 2
-    $fb = New-Object Drawing.SolidBrush($C.Text)
-    $g.DrawString($parts[0], (New-Font 10 'Bold'), $fb, ($x + 54), ($y + 3))
+    $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+    $b = $e.Bounds
+    $g.FillRectangle((New-Object Drawing.SolidBrush($C.Card)), $b)
+    if (($e.State -band [Windows.Forms.DrawItemState]::Selected) -ne 0) {
+        $hp = New-RoundPath ($b.X + 2) ($b.Y + 2) ($b.Width - 4) ($b.Height - 4) 8
+        $g.FillPath((New-Object Drawing.SolidBrush($C.Card2)), $hp)
+    }
+    Draw-UsbC $g ($b.X + 10) ($b.Y + 9) 26 12 $C.Border
+    Draw-Led $g ($b.X + 46) ($b.Y + 11) 8 $script:ModLed
+    $parts = ([string]$s.Items[$e.Index]) -split '\|', 2
+    $r1 = New-Object Drawing.Rectangle(($b.X + 64), $b.Y, 210, $b.Height)
+    [Windows.Forms.TextRenderer]::DrawText($g, $parts[0], $F.Value, $r1, $C.Text, [Windows.Forms.TextFormatFlags]'Left,VerticalCenter,SingleLine,EndEllipsis')
     if ($parts.Count -gt 1) {
-        $w = $g.MeasureString($parts[0], (New-Font 10 'Bold')).Width
-        $db = New-Object Drawing.SolidBrush($C.Dim)
-        $g.DrawString(('— ' + $parts[1]), (New-Font 9.5), $db, ($x + 58 + $w), ($y + 4))
+        $r2 = New-Object Drawing.Rectangle(($b.X + 278), $b.Y, ($b.Width - 286), $b.Height)
+        [Windows.Forms.TextRenderer]::DrawText($g, $parts[1], $F.Small, $r2, $C.Dim, [Windows.Forms.TextFormatFlags]'Left,VerticalCenter,SingleLine,EndEllipsis')
     }
 })
-$form.Controls.Add($modList)
+$devCard.Controls.Add($modList)
 
-# news
-$form.Controls.Add((New-Section 'НОВИНИ' 548 236))
-$newsBox = New-Object Windows.Forms.Panel
-$newsBox.Location = New-Object Drawing.Point(548, 256); $newsBox.Size = New-Object Drawing.Size(328, 150); $newsBox.BackColor = $C.Panel
-$newsBar = New-Object Windows.Forms.Panel
-$newsBar.Location = New-Object Drawing.Point(0, 0); $newsBar.Size = New-Object Drawing.Size(4, 150); $newsBar.BackColor = $C.Grass
-$news = New-Label '' 14 8 306 136 (New-Font 9.5) $C.Text
-$newsBox.Controls.AddRange(@($newsBar, $news))
-$form.Controls.Add($newsBox)
-
-# log
-$form.Controls.Add((New-Section 'ЖУРНАЛ ПЕРЕДАЧІ' 548 416))
-$log = New-Object Windows.Forms.TextBox
-$log.Location = New-Object Drawing.Point(548, 436); $log.Size = New-Object Drawing.Size(328, 88)
-$log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
-$log.BackColor = $C.Port; $log.ForeColor = $C.Grass; $log.BorderStyle = 'None'; $log.Font = New-Object Drawing.Font('Consolas', 8.5)
-$form.Controls.Add($log)
-
-# transfer bar (pixel progress)
-$progBack = New-Object Windows.Forms.Panel
-$progBack.Location = New-Object Drawing.Point(24, 536); $progBack.Size = New-Object Drawing.Size(852, 10); $progBack.BackColor = $C.Port
-$progFill = New-Object Windows.Forms.Panel
-$progFill.Location = New-Object Drawing.Point(0, 0); $progFill.Size = New-Object Drawing.Size(0, 10); $progFill.BackColor = $C.Grass
-$progBack.Controls.Add($progFill)
-$form.Controls.Add($progBack)
-function Set-Progress([int]$pct) {
-    $pct = [Math]::Max(0, [Math]::Min(100, $pct))
-    $progFill.Width = [int](852 * $pct / 100)
-    [Windows.Forms.Application]::DoEvents()
+# ---------- news ----------
+$newsCard = New-Card 560 210 316 166 {
+    param($g, $card)
+    $g.FillRectangle((New-Object Drawing.SolidBrush($script:Accent)), 18, 46, 3, ($card.Height - 62))
 }
+$form.Controls.Add($newsCard)
+$newsCard.Controls.Add((New-Label 'Новини' 18 14 200 22 $F.Value $C.Text))
+$news = New-Label '' 30 44 272 112 $F.Body $C.Text
+$newsCard.Controls.Add($news)
 
-# footer: dirt strip
-$footer = New-Object Windows.Forms.Panel
-$footer.Location = New-Object Drawing.Point(0, 560); $footer.Size = New-Object Drawing.Size(900, 80); $footer.BackColor = $C.DirtDk
-$grassTop = New-Object Windows.Forms.Panel
-$grassTop.Location = New-Object Drawing.Point(0, 0); $grassTop.Size = New-Object Drawing.Size(900, 6); $grassTop.BackColor = $C.Grass
-$footer.Controls.Add($grassTop)
-$form.Controls.Add($footer)
-$lnkFolder = New-Object Windows.Forms.LinkLabel
-$lnkFolder.Text = 'Папка гри'; $lnkFolder.Location = New-Object Drawing.Point(24, 32); $lnkFolder.AutoSize = $true
-$lnkSettings = New-Object Windows.Forms.LinkLabel
-$lnkSettings.Text = 'Налаштування'; $lnkSettings.Location = New-Object Drawing.Point(120, 32); $lnkSettings.AutoSize = $true
-foreach ($l in @($lnkFolder, $lnkSettings)) { $l.LinkColor = [Drawing.Color]::FromArgb(225, 205, 180); $l.ActiveLinkColor = $C.LedOn; $l.Font = New-Font 9.5; $l.LinkBehavior = 'HoverUnderline'; $l.BackColor = [Drawing.Color]::Transparent }
-$btnUpdate = New-PixelButton '⟳ ОНОВИТИ' 540 18 160 46 $C.Dirt ([Drawing.Color]::FromArgb(60, 40, 26)) $C.Text
-$btnPlay = New-PixelButton '▶ ГРАТИ' 716 18 160 46 $C.Grass $C.GrassDk ([Drawing.Color]::White)
-$footer.Controls.AddRange(@($lnkFolder, $lnkSettings, $btnUpdate, $btnPlay))
+# ---------- log ----------
+$logCard = New-Card 560 386 316 140
+$form.Controls.Add($logCard)
+$logCard.Controls.Add((New-Label 'Журнал' 18 12 200 20 $F.Value $C.Text))
+$log = New-Object Windows.Forms.TextBox
+$log.Location = New-Object Drawing.Point(18, 38); $log.Size = New-Object Drawing.Size(284, 92)
+$log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
+$log.BackColor = $C.Card; $log.ForeColor = $C.Dim; $log.BorderStyle = 'None'; $log.Font = New-Object Drawing.Font('Consolas', 8.5)
+$logCard.Controls.Add($log)
+
+# ---------- progress ----------
+$prog = New-Object Windows.Forms.Panel
+$prog.Location = New-Object Drawing.Point(24, 540); $prog.Size = New-Object Drawing.Size(852, 6); $prog.BackColor = $C.Bg
+Set-DoubleBuffer $prog
+$prog.Tag = @{ Pct = 0 }
+$prog.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
+    $g.FillPath((New-Object Drawing.SolidBrush($C.Card2)), (New-RoundPath 0 0 ($s.Width - 1) ($s.Height - 1) 3))
+    $w = [float](($s.Width - 1) * $s.Tag.Pct / 100)
+    if ($w -ge 6) { $g.FillPath((New-Object Drawing.SolidBrush($script:Accent)), (New-RoundPath 0 0 $w ($s.Height - 1) 3)) }
+})
+$form.Controls.Add($prog)
+function Set-Progress([int]$pct) { $prog.Tag.Pct = [Math]::Max(0, [Math]::Min(100, $pct)); $prog.Invalidate(); [Windows.Forms.Application]::DoEvents() }
+
+# ---------- footer ----------
+$btnFolder   = New-RoundButton 'Папка гри' 24 566 130 44 'outline' $F.Button
+$btnSettings = New-RoundButton 'Налаштування' 164 566 150 44 'outline' $F.Button
+$btnUpdate   = New-RoundButton 'Оновити' 556 566 150 44 'accent-outline' $F.Button
+$btnPlay     = New-RoundButton '▶   ГРАТИ' 716 566 160 44 'fill' $F.Play
+$form.Controls.AddRange(@($btnFolder, $btnSettings, $btnUpdate, $btnPlay))
 $btnUpdate.Visible = $false
+
+function Apply-Accent {
+    $script:Accent = Get-Accent
+    $lnkCopy.LinkColor = $script:Accent; $lnkCopy.ActiveLinkColor = Lighten $script:Accent 30
+    $form.Refresh()
+}
+Apply-Accent
 
 # ---------- helpers ----------
 $script:LogAction = {
     param($msg)
-    $log.AppendText("> $msg`r`n")
+    $log.AppendText("$msg`r`n")
     [Windows.Forms.Application]::DoEvents()
 }
 
 function Set-Port($port, $ledColor, [string]$text) {
-    $port.Led.BackColor = $ledColor
-    $port.Value.Text = $text
+    $port.Card.Tag.Led = $ledColor; $port.Card.Invalidate()
+    if ($null -ne $text) { $port.Value.Text = $text }
     [Windows.Forms.Application]::DoEvents()
 }
-
+function Set-Pill($ledColor, [string]$text) { $pill.Tag.Led = $ledColor; $pill.Tag.Text = $text; $pill.Invalidate() }
 function Set-ModLeds($color) { $script:ModLed = $color; $modList.Invalidate() }
-
-function Set-UpdateButton([bool]$visible) {
-    $btnUpdate.Visible = $visible
-    [Windows.Forms.Application]::DoEvents()
-}
+function Set-UpdateButton([bool]$visible) { $btnUpdate.Visible = $visible; [Windows.Forms.Application]::DoEvents() }
 
 function Set-Busy([bool]$busy) {
-    $btnUpdate.Enabled = -not $busy; $btnPlay.Enabled = -not $busy; $lnkSettings.Enabled = -not $busy
+    foreach ($b in @($btnUpdate, $btnPlay, $btnSettings)) { $b.Enabled = -not $busy; $b.Invalidate() }
     if ($busy) { $form.Cursor = 'WaitCursor' } else { $form.Cursor = 'Default'; Set-Progress 0 }
 }
 
 function Show-Manifest($m) {
-    $sub.Text = "pack $($m.pack_version) · Minecraft $($m.minecraft) · launcher $script:LauncherVersion"
-    if ($m.PSObject.Properties['server']) {
-        $pServer.Value.Text = [string]$m.server.address
-    }
+    $sub.Text = "pack $($m.pack_version)  ·  Minecraft $($m.minecraft)  ·  launcher $script:LauncherVersion"
+    if ($m.PSObject.Properties['server']) { $pServer.Value.Text = [string]$m.server.address }
     $news.Text = ''
     if ($m.PSObject.Properties['news']) { $news.Text = (@($m.news) -join "`r`n`r`n") }
     $modList.Items.Clear()
@@ -261,6 +349,7 @@ function Show-Manifest($m) {
         if ($x.PSObject.Properties['note'] -and $x.note) { $label += "|$($x.note)" }
         [void]$modList.Items.Add($label)
     }
+    $devCount.Text = "$(@($m.mods).Count) підключено"
 }
 
 function Test-NeedsUpdate {
@@ -270,24 +359,26 @@ function Test-NeedsUpdate {
     return -not (Test-LocalInstall $Settings $state)
 }
 
+function Get-FabricText { $st = Get-MhState; if ($st.versionId) { return (([string]$st.versionId) -replace '^fabric-loader-', 'loader ') }; return 'не встановлено' }
+
 function Show-Installed {
-    $st = Get-MhState
-    $fab = 'не встановлено'
-    if ($st.versionId) { $fab = ([string]$st.versionId) -replace '^fabric-loader-', 'loader ' }
-    Set-Port $pFabric $C.LedOn $fab
-    Set-Port $pPack $C.LedOn "v$($Manifest.pack_version) · актуальний"
-    $pServer.Led.BackColor = $C.LedOn
+    Set-Port $pFabric $C.LedOn (Get-FabricText)
+    Set-Port $pPack $C.LedOn "v$($Manifest.pack_version)"
+    $pPackHint.Text = 'актуальна версія'
+    Set-Port $pServer $C.LedOn $null
     Set-ModLeds $C.LedOn
+    Set-Pill $C.LedOn 'Готово до гри'
 }
 
 function Refresh-Info([bool]$allowSelfUpdate) {
     try {
-        Set-Port $pPack $C.LedWarn 'перевіряю…'
+        Set-Pill $C.LedWarn 'Перевіряю оновлення…'
         $script:Manifest = Get-MhManifest $Settings $ScriptDir
         if ($allowSelfUpdate) {
             $l = $null; if ($Manifest.PSObject.Properties['launcher']) { $l = $Manifest.launcher }
             if ($l -and $l.version -and (Compare-SemVer ([string]$l.version) $script:LauncherVersion) -gt 0) {
                 Write-MhLog "Нова версія лаунчера: $($l.version) — оновлюю"
+                Set-Pill $C.LedWarn 'Оновлюю лаунчер…'
                 if (Update-LauncherFiles $Manifest $ScriptDir) {
                     Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $ScriptDir 'MineHub.ps1')`"", '-Child') -WindowStyle Hidden
                     $form.Close(); return
@@ -298,10 +389,12 @@ function Refresh-Info([bool]$allowSelfUpdate) {
         if (Test-NeedsUpdate) {
             Set-UpdateButton $true
             $st = Get-MhState
-            if ($st.versionId) { Set-Port $pFabric $C.LedOn (([string]$st.versionId) -replace '^fabric-loader-', 'loader ') } else { Set-Port $pFabric $C.LedWarn 'буде встановлено' }
-            Set-Port $pPack $C.LedWarn "є оновлення → v$($Manifest.pack_version)"
-            $pServer.Led.BackColor = $C.LedWarn
+            if ($st.versionId) { Set-Port $pFabric $C.LedOn (Get-FabricText) } else { Set-Port $pFabric $C.LedWarn 'буде встановлено' }
+            Set-Port $pPack $C.LedWarn "v$($Manifest.pack_version)"
+            $pPackHint.Text = 'є оновлення'
+            Set-Port $pServer $C.LedWarn $null
             Set-ModLeds $C.LedWarn
+            Set-Pill $C.LedWarn 'Є оновлення'
         } else {
             Set-UpdateButton $false
             Show-Installed
@@ -309,7 +402,9 @@ function Refresh-Info([bool]$allowSelfUpdate) {
     } catch {
         Set-UpdateButton $true
         Set-Port $pPack $C.LedErr 'немає зв''язку'
+        $pPackHint.Text = 'спробуй ще раз'
         Set-ModLeds $C.LedErr
+        Set-Pill $C.LedErr 'Немає зв''язку'
         Write-MhLog "Помилка: $($_.Exception.Message)"
     }
 }
@@ -324,15 +419,13 @@ $ConfirmForeign = {
         'MineHub SMP', 'YesNo', 'Question')
     return ($r -eq 'Yes')
 }
-$Progress = {
-    param($i, $n, $file)
-    if ($n -gt 0) { Set-Progress ([int](100 * $i / $n)) }
-}
+$Progress = { param($i, $n, $file) if ($n -gt 0) { Set-Progress ([int](100 * $i / $n)) } }
 
 function Do-Update {
     Set-Busy $true
     try {
-        Set-Port $pPack $C.LedWarn 'передача даних…'
+        Set-Pill $C.LedWarn 'Передача даних…'
+        Set-Port $pPack $C.LedWarn $null; $pPackHint.Text = 'завантаження…'
         Set-ModLeds $C.LedWarn
         $r = Invoke-MhUpdate $Settings $ScriptDir $ConfirmForeign $Progress
         $script:Manifest = $r.Manifest
@@ -343,8 +436,9 @@ function Do-Update {
         return $true
     } catch {
         Set-UpdateButton $true
-        Set-Port $pPack $C.LedErr 'помилка оновлення'
+        Set-Port $pPack $C.LedErr $null; $pPackHint.Text = 'помилка оновлення'
         Set-ModLeds $C.LedErr
+        Set-Pill $C.LedErr 'Помилка оновлення'
         Write-MhLog "Помилка: $($_.Exception.Message)"
         [void][Windows.Forms.MessageBox]::Show("Не вдалося оновити:`r`n`r`n$($_.Exception.Message)", 'MineHub SMP', 'OK', 'Warning')
         return $false
@@ -355,17 +449,114 @@ function Pick-Launcher {
     $dlg = New-Object Windows.Forms.OpenFileDialog
     $dlg.Title = 'Вкажи свій лаунчер Minecraft (MinecraftLauncher.exe або TLauncher.exe)'
     $dlg.Filter = 'Програма (*.exe)|*.exe'
-    if ($dlg.ShowDialog() -eq 'OK') {
-        $Settings.launcherPath = $dlg.FileName; Save-MhSettings $Settings
-        return $dlg.FileName
-    }
+    if ($dlg.ShowDialog() -eq 'OK') { $Settings.launcherPath = $dlg.FileName; Save-MhSettings $Settings; return $dlg.FileName }
     return $null
 }
 
-# ---------- events ----------
-$btnCopy.Add_LinkClicked({ $a = $pServer.Value.Text; if ($a -and $a -ne '…') { [Windows.Forms.Clipboard]::SetText($a); Write-MhLog "Адресу скопійовано: $a" } })
+# ---------- settings dialog ----------
+function New-Check($text, $x, $y, [bool]$value) {
+    $c = New-Object Windows.Forms.CheckBox
+    $c.Text = $text; $c.Location = New-Object Drawing.Point($x, $y); $c.AutoSize = $true; $c.Checked = $value
+    $c.ForeColor = $C.Text; $c.Font = $F.Body; $c.FlatStyle = 'Flat'; $c.BackColor = [Drawing.Color]::Transparent
+    $c.FlatAppearance.BorderColor = $C.Border; $c.FlatAppearance.CheckedBackColor = $script:Accent
+    return $c
+}
+function New-Combo($x, $y, $w, $items, [int]$index) {
+    $c = New-Object Windows.Forms.ComboBox
+    $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, 26)
+    $c.DropDownStyle = 'DropDownList'; $c.FlatStyle = 'Flat'; $c.BackColor = $C.Card2; $c.ForeColor = $C.Text; $c.Font = $F.Body
+    foreach ($i in $items) { [void]$c.Items.Add($i) }
+    $c.SelectedIndex = [Math]::Max(0, [Math]::Min($index, $items.Count - 1))
+    return $c
+}
+function New-TextField($x, $y, $w, $value) {
+    $t = New-Object Windows.Forms.TextBox
+    $t.Location = New-Object Drawing.Point($x, $y); $t.Size = New-Object Drawing.Size($w, 26); $t.Text = $value
+    $t.BackColor = $C.Card2; $t.ForeColor = $C.Text; $t.BorderStyle = 'FixedSingle'; $t.Font = $F.Small
+    return $t
+}
 
+function Show-SettingsDialog {
+    $f = New-Object Windows.Forms.Form
+    $f.Text = 'Налаштування · MineHub SMP'; $f.ClientSize = New-Object Drawing.Size(600, 560); $f.StartPosition = 'CenterParent'
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.BackColor = $C.Bg; $f.ForeColor = $C.Text
+    if ($form.Icon) { $f.Icon = $form.Icon }
+    Set-DoubleBuffer $f
+
+    # --- Гра ---
+    $cGame = New-Card 20 16 560 136
+    $cGame.Controls.Add((New-Label 'Гра' 18 12 200 22 $F.Value $C.Text))
+    $cGame.Controls.Add((New-Label 'Пам''ять для гри' 18 46 200 20 $F.Body $C.Text))
+    $ramOpts = @(0, 2, 3, 4, 6, 8)
+    $ramNames = @('Не змінювати', '2 ГБ', '3 ГБ', '4 ГБ (рекомендовано)', '6 ГБ', '8 ГБ')
+    $cbRam = New-Combo 300 42 240 $ramNames ([Array]::IndexOf($ramOpts, [int]$Settings.ramGb))
+    $cGame.Controls.Add($cbRam)
+    $cGame.Controls.Add((New-Label 'працює для офіційного лаунчера (профіль MineHub SMP)' 18 70 520 18 $F.Small $C.Dim))
+    $chShader = New-Check 'Вмикати легкий шейдер за замовчуванням' 18 98 ([bool]$Settings.defaultShader)
+    $cGame.Controls.Add($chShader)
+
+    # --- Лаунчер ---
+    $cApp = New-Card 20 164 560 156
+    $cApp.Controls.Add((New-Label 'Лаунчер' 18 12 200 22 $F.Value $C.Text))
+    $chAuto = New-Check 'Перевіряти оновлення при запуску' 18 44 ([bool]$Settings.autoCheck)
+    $chClose = New-Check 'Закривати лаунчер після запуску гри' 18 74 ([bool]$Settings.closeOnPlay)
+    $cApp.Controls.AddRange(@($chAuto, $chClose))
+    $cApp.Controls.Add((New-Label 'Колір акценту' 18 112 200 20 $F.Body $C.Text))
+    $accKeys = @($Accents.Keys)
+    $cbAcc = New-Combo 300 108 240 @($accKeys | ForEach-Object { $Accents[$_].Name }) ([Array]::IndexOf($accKeys, [string]$Settings.accent))
+    $cApp.Controls.Add($cbAcc)
+
+    # --- Шляхи ---
+    $cPath = New-Card 20 332 560 166
+    $cPath.Controls.Add((New-Label 'Шляхи' 18 12 200 22 $F.Value $C.Text))
+    $cPath.Controls.Add((New-Label 'Лаунчер Minecraft (порожньо = знайти автоматично)' 18 40 520 18 $F.Small $C.Dim))
+    $tbLauncher = New-TextField 18 60 418 $Settings.launcherPath
+    $bL = New-RoundButton 'Огляд' 446 57 96 30 'outline' $F.Small
+    $cPath.Controls.Add((New-Label 'Папка .minecraft' 18 98 520 18 $F.Small $C.Dim))
+    $tbMc = New-TextField 18 118 418 $Settings.mcDir
+    $bM = New-RoundButton 'Огляд' 446 115 96 30 'outline' $F.Small
+    $cPath.Controls.AddRange(@($tbLauncher, $bL, $tbMc, $bM))
+    $bL.Add_Click({ $d = New-Object Windows.Forms.OpenFileDialog; $d.Filter = 'Програма (*.exe)|*.exe'; if ($d.ShowDialog() -eq 'OK') { $tbLauncher.Text = $d.FileName } })
+    $bM.Add_Click({ $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $tbMc.Text = $d.SelectedPath } })
+
+    # --- buttons ---
+    $bVerify = New-RoundButton 'Перевірити файли' 20 510 160 38 'outline' $F.Small
+    $bAppDir = New-RoundButton 'Папка лаунчера' 188 510 140 38 'outline' $F.Small
+    $bCancel = New-RoundButton 'Скасувати' 368 510 100 38 'outline' $F.Small
+    $bSave   = New-RoundButton 'Зберегти' 476 510 104 38 'fill' $F.Button
+    $f.Controls.AddRange(@($cGame, $cApp, $cPath, $bVerify, $bAppDir, $bCancel, $bSave))
+    $f.Tag = 'cancel'
+    $bVerify.Add_Click({ $f.Tag = 'verify'; $f.Close() })
+    $bAppDir.Add_Click({ Start-Process explorer.exe $ScriptDir })
+    $bCancel.Add_Click({ $f.Tag = 'cancel'; $f.Close() })
+    $bSave.Add_Click({ $f.Tag = 'save'; $f.Close() })
+    [void]$f.ShowDialog($form)
+
+    if ($f.Tag -eq 'save') {
+        $Settings.ramGb = $ramOpts[[Math]::Max(0, $cbRam.SelectedIndex)]
+        $Settings.defaultShader = $chShader.Checked
+        $Settings.autoCheck = $chAuto.Checked
+        $Settings.closeOnPlay = $chClose.Checked
+        $Settings.accent = $accKeys[[Math]::Max(0, $cbAcc.SelectedIndex)]
+        $Settings.launcherPath = $tbLauncher.Text.Trim()
+        if ($tbMc.Text.Trim()) { $Settings.mcDir = $tbMc.Text.Trim() }
+        Save-MhSettings $Settings
+        Apply-Accent
+        Write-MhLog 'Налаштування збережено'
+        # memory / profile changes are written on the next update; do it now if the pack is installed
+        if ((Get-MhState).versionId) { [void](Set-LauncherProfile $Settings.mcDir (Get-MhState).versionId 'MineHub SMP' ([int]$Settings.ramGb)) }
+        Refresh-Info $false
+    } elseif ($f.Tag -eq 'verify') {
+        $st = Get-MhState; $st.packVersion = ''; Save-MhState $st
+        [void](Do-Update)
+    }
+}
+
+# ---------- events ----------
+$lnkCopy.Add_LinkClicked({ $a = $pServer.Value.Text; if ($a -and $a -ne '—') { [Windows.Forms.Clipboard]::SetText($a); Write-MhLog "Адресу скопійовано: $a" } })
 $btnUpdate.Add_Click({ [void](Do-Update) })
+$btnFolder.Add_Click({ if (Test-Path $Settings.mcDir) { Start-Process explorer.exe $Settings.mcDir } })
+$btnSettings.Add_Click({ Show-SettingsDialog })
 
 $btnPlay.Add_Click({
     if (Test-NeedsUpdate) { if (-not (Do-Update)) { return } }
@@ -387,55 +578,19 @@ $btnPlay.Add_Click({
             "У своєму лаунчері вибери версію:`r`n`r`n    $($st.versionId)`r`n`r`n(в офіційному лаунчері це профіль «MineHub SMP»).`r`nПотім: Мережева гра → MineHub SMP.`r`n`r`nПри першому вході на сервер напиши в чат:`r`n    /register пароль пароль`r`nа далі щоразу: /login пароль",
             'MineHub SMP — як зайти', 'OK', 'Information')
     }
+    if ($Settings.closeOnPlay) { $form.Close() }
 })
 
-$lnkFolder.Add_LinkClicked({ if (Test-Path $Settings.mcDir) { Start-Process explorer.exe $Settings.mcDir } })
-
-$lnkSettings.Add_LinkClicked({
-    $f = New-Object Windows.Forms.Form
-    $f.Text = 'Налаштування'; $f.ClientSize = New-Object Drawing.Size(560, 250); $f.StartPosition = 'CenterParent'
-    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.BackColor = $C.Panel; $f.ForeColor = $C.Text
-    if ($form.Icon) { $f.Icon = $form.Icon }
-    $rows = @(
-        @{ Label = 'Адреса маніфесту (порожньо = стандартна)'; Value = $Settings.manifestUrl; Browse = $null },
-        @{ Label = 'Твій лаунчер Minecraft (порожньо = знайти автоматично)'; Value = $Settings.launcherPath; Browse = 'file' },
-        @{ Label = 'Папка .minecraft'; Value = $Settings.mcDir; Browse = 'folder' }
-    )
-    $boxes = @()
-    $y = 14
-    foreach ($r in $rows) {
-        $f.Controls.Add((New-Label $r.Label 16 $y 520 18 (New-Font 9) $C.Dim))
-        $tb = New-Object Windows.Forms.TextBox
-        $tb.Location = New-Object Drawing.Point(16, ($y + 20)); $tb.Size = New-Object Drawing.Size(430, 24); $tb.Text = $r.Value
-        $tb.BackColor = $C.Port; $tb.ForeColor = $C.Text; $tb.BorderStyle = 'FixedSingle'
-        $f.Controls.Add($tb); $boxes += $tb
-        if ($r.Browse) {
-            $b = New-PixelButton 'Огляд' 454 ($y + 17) 90 28 $C.PortRim $C.Port $C.Text
-            $b.Font = New-Font 9 'Bold'
-            $b.Tag = @{ Box = $tb; Kind = $r.Browse }
-            $b.Add_Click({
-                $t = $this.Tag
-                if ($t.Kind -eq 'file') { $d = New-Object Windows.Forms.OpenFileDialog; $d.Filter = 'Програма (*.exe)|*.exe'; if ($d.ShowDialog() -eq 'OK') { $t.Box.Text = $d.FileName } }
-                else { $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $t.Box.Text = $d.SelectedPath } }
-            })
-            $f.Controls.Add($b)
-        }
-        $y += 58
-    }
-    $ok = New-PixelButton 'Зберегти' 344 200 100 36 $C.Grass $C.GrassDk ([Drawing.Color]::White)
-    $cancel = New-PixelButton 'Скасувати' 450 200 100 36 $C.PortRim $C.Port $C.Text
-    $ok.Font = New-Font 9.5 'Bold'; $cancel.Font = New-Font 9.5 'Bold'
-    $ok.DialogResult = 'OK'; $cancel.DialogResult = 'Cancel'
-    $f.Controls.AddRange(@($ok, $cancel)); $f.AcceptButton = $ok; $f.CancelButton = $cancel
-    if ($f.ShowDialog($form) -eq 'OK') {
-        $Settings.manifestUrl = $boxes[0].Text.Trim()
-        if (-not $Settings.manifestUrl) { $Settings.manifestUrl = $script:DefaultManifestUrl }
-        $Settings.launcherPath = $boxes[1].Text.Trim()
-        if ($boxes[2].Text.Trim()) { $Settings.mcDir = $boxes[2].Text.Trim() }
-        Save-MhSettings $Settings
-        Refresh-Info $false
+$Manifest = $null
+$HintShown = $false
+$form.Add_Shown({
+    $form.Activate()
+    if ($Settings.autoCheck) { Refresh-Info $true }
+    else {
+        Set-Pill $C.LedOff 'Автоперевірку вимкнено'
+        Set-Port $pFabric $C.LedOff (Get-FabricText)
+        Set-Port $pPack $C.LedOff '—'; $pPackHint.Text = 'натисни «Оновити»'
+        Set-UpdateButton $true
     }
 })
-
-$form.Add_Shown({ $form.Activate(); Refresh-Info $true })
 [void]$form.ShowDialog()

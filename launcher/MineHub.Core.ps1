@@ -1,6 +1,6 @@
 ﻿# MineHub SMP Launcher — core logic (no UI). Works in Windows PowerShell 5.1 and PowerShell 7.
-$script:LauncherVersion = '1.0.5'
-$script:UserAgent = 'MineHubSMP-Launcher/1.0.5 (private friends server)'
+$script:LauncherVersion = '1.0.6'
+$script:UserAgent = 'MineHubSMP-Launcher/1.0.6 (private friends server)'
 # After the pack is on GitHub, put the raw link to manifest.json here (friends then need no setup).
 $script:DefaultManifestUrl = 'https://raw.githubusercontent.com/Whysoez98/minehub-smp/main/manifest.json'
 $script:LogAction = { param($msg) Write-Host $msg }
@@ -33,13 +33,22 @@ function Get-MhSettings {
     $p = Join-Path (Get-MhDataDir) 'settings.json'
     $s = Read-JsonFile $p
     $o = [ordered]@{
-        manifestUrl  = $script:DefaultManifestUrl
-        launcherPath = ''
-        mcDir        = (Join-Path $env:APPDATA '.minecraft')
+        manifestUrl   = $script:DefaultManifestUrl
+        launcherPath  = ''
+        mcDir         = (Join-Path $env:APPDATA '.minecraft')
+        ramGb         = 0          # 0 = don't touch the official launcher's memory setting
+        closeOnPlay   = $false
+        autoCheck     = $true
+        defaultShader = $true
+        accent        = 'green'
     }
     if ($s) {
-        foreach ($k in @('manifestUrl', 'launcherPath', 'mcDir')) {
+        foreach ($k in @('manifestUrl', 'launcherPath', 'mcDir', 'accent')) {
             if ($s.PSObject.Properties[$k] -and $s.$k) { $o[$k] = [string]$s.$k }
+        }
+        if ($s.PSObject.Properties['ramGb']) { try { $o.ramGb = [int]$s.ramGb } catch {} }
+        foreach ($k in @('closeOnPlay', 'autoCheck', 'defaultShader')) {
+            if ($s.PSObject.Properties[$k] -and $null -ne $s.$k) { $o[$k] = [bool]$s.$k }
         }
     }
     return [pscustomobject]$o
@@ -228,7 +237,7 @@ function Install-FabricProfile([string]$mcDir, [string]$mcVersion, [string]$load
 }
 
 # Adds/updates the "MineHub SMP" profile in the official launcher (if its file exists).
-function Set-LauncherProfile([string]$mcDir, [string]$versionId, [string]$name) {
+function Set-LauncherProfile([string]$mcDir, [string]$versionId, [string]$name, [int]$ramGb = 0) {
     $p = Join-Path $mcDir 'launcher_profiles.json'
     if (-not (Test-Path $p)) { return $false }
     try {
@@ -240,6 +249,11 @@ function Set-LauncherProfile([string]$mcDir, [string]$versionId, [string]$name) 
         $old = $data.profiles.PSObject.Properties['minehub-smp']
         if ($old -and $old.Value.PSObject.Properties['created']) { $created = $old.Value.created }
         $prof = [pscustomobject]@{ name = $name; type = 'custom'; lastVersionId = $versionId; icon = 'Grass'; created = $created; lastUsed = $now }
+        if ($ramGb -gt 0) {
+            $prof | Add-Member -Force javaArgs "-Xmx${ramGb}G -Xms1G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200"
+        } elseif ($old -and $old.Value.PSObject.Properties['javaArgs']) {
+            $prof | Add-Member -Force javaArgs $old.Value.javaArgs
+        }
         $data.profiles | Add-Member -Force -NotePropertyName 'minehub-smp' -NotePropertyValue $prof
         Copy-Item $p "$p.minehub-backup" -Force
         Write-TextNoBom $p ($data | ConvertTo-Json -Depth 32)
@@ -494,14 +508,16 @@ function Invoke-MhUpdate($settings, [string]$scriptDir, [scriptblock]$confirmUnm
     Write-MhLog "Пак: $($manifest.name) v$($manifest.pack_version), Minecraft $($manifest.minecraft)"
     $loaderVer = 'latest'; if ($manifest.PSObject.Properties['loader_version'] -and $manifest.loader_version) { $loaderVer = [string]$manifest.loader_version }
     $versionId = Install-FabricProfile $settings.mcDir ([string]$manifest.minecraft) $loaderVer
-    [void](Set-LauncherProfile $settings.mcDir $versionId ([string]$manifest.name))
+    $ram = 0; if ($settings.PSObject.Properties['ramGb']) { $ram = [int]$settings.ramGb }
+    [void](Set-LauncherProfile $settings.mcDir $versionId ([string]$manifest.name) $ram)
     $all = Resolve-ModList $manifest
     $mods = New-Object System.Collections.ArrayList
     $shaders = New-Object System.Collections.ArrayList
     foreach ($x in $all) { if ($x.folder -eq 'shaderpacks') { [void]$shaders.Add($x) } else { [void]$mods.Add($x) } }
     $n = Sync-Mods $settings.mcDir $mods $state $confirmUnmanaged $progress
     $n += Sync-Shaders $settings.mcDir $shaders $state $progress
-    if ($manifest.PSObject.Properties['default_shader'] -and $manifest.default_shader) {
+    $wantShader = $true; if ($settings.PSObject.Properties['defaultShader']) { $wantShader = [bool]$settings.defaultShader }
+    if ($wantShader -and $manifest.PSObject.Properties['default_shader'] -and $manifest.default_shader) {
         $def = $shaders | Where-Object { $_.name -eq [string]$manifest.default_shader } | Select-Object -First 1
         if ($def) { try { Set-DefaultShader $settings.mcDir $def.filename } catch { Write-MhLog "Не вдалося увімкнути шейдер: $($_.Exception.Message)" } }
     }
